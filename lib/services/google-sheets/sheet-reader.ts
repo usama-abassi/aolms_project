@@ -9,6 +9,16 @@ function columnIndex(letter: string) {
 }
 export class SheetReader{
  constructor(private google=new GoogleSheetsClient()){}
+ async removeLegacyIdWarning(id:string,tabName:string){
+  const base=`sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
+  const doc=await this.google.request(base+'?fields=sheets(properties(title),protectedRanges(protectedRangeId,description,warningOnly))');
+  const tab=doc.sheets?.find((sheet:any)=>sheet.properties.title===tabName);
+  if(!tab)throw new BadRequestException('Configured Google Sheet tab was not found');
+  const requests=(tab.protectedRanges??[])
+   .filter((range:any)=>range.warningOnly===true&&range.description==='AOLMS stable record identifiers — do not modify'&&Number.isInteger(range.protectedRangeId))
+   .map((range:any)=>({deleteProtectedRange:{protectedRangeId:range.protectedRangeId}}));
+  if(requests.length)await this.google.request(base+':batchUpdate',{method:'POST',body:JSON.stringify({requests})});
+ }
  async read(id:string,tabName:string,known:Array<{key:string;label:string;column?:string;excelColumn?:string}>,allowInitialize=true,depth=0,revisionRetries=2):Promise<SheetSnapshot>{
   if(depth>3)throw new ConflictException('Identity review: repeated column changes during identifier setup. Retry after reviewing the tab.');
   const base=`sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
@@ -28,7 +38,6 @@ export class SheetReader{
    await batch([{appendDimension:{sheetId:tab.sheetId,dimension:'COLUMNS',length:1}},
     {updateDimensionProperties:{range:{sheetId:tab.sheetId,dimension:'COLUMNS',startIndex:idColumn,endIndex:idColumn+1},properties:{hiddenByUser:true},fields:'hiddenByUser'}},
     {updateCells:{start:{sheetId:tab.sheetId,rowIndex:0,columnIndex:idColumn},rows:[{values:[{userEnteredValue:{stringValue:'__aolms_record_id'}}]}],fields:'userEnteredValue'}},
-    {addProtectedRange:{protectedRange:{range:{sheetId:tab.sheetId,startColumnIndex:idColumn,endColumnIndex:idColumn+1},description:'AOLMS stable record identifiers — do not modify',warningOnly:true}}},
     {createDeveloperMetadata:{developerMetadata:{metadataKey:'aolms_record_id',visibility:'DOCUMENT',location:{dimensionRange:{sheetId:tab.sheetId,dimension:'COLUMNS',startIndex:idColumn,endIndex:idColumn+1}}}}}]);
    return this.read(id,tabName,known,false,depth+1);
   }

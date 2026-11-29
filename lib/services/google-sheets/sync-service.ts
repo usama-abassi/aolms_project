@@ -36,6 +36,19 @@ export class SheetSyncService{
     const updated=await applyOutboundChanges(c);
     const assigned=c.code==='SERVICE_ASSURANCE'?await reconcileDeliveryTeams(c.project_id,c.month_key,actor.userId,c.id):0;
     Object.assign(result,{outbound_cells_updated:updated,technicians_auto_assigned:assigned,inbound_ms:inboundMs,outbound_ms:Math.round(performance.now()-started-inboundMs)});
+    const warningSource=fingerprint([c.spreadsheet_id,c.tab_name]);
+    const [previous]=await db.query("SELECT details->>'id_warning_checked' AS source FROM sheet_sync_logs WHERE configuration_id=$1 AND status='success' ORDER BY finished_at DESC LIMIT 1",[id]);
+    let warningChecked=previous?.source===warningSource;
+    if(!warningChecked){
+     try{
+      await new SheetReader().removeLegacyIdWarning(c.spreadsheet_id,c.tab_name);
+      warningChecked=true;
+     }catch(error){
+      // Retrying protection cleanup must not block controller data synchronization.
+      console.warn('Could not remove legacy Google Sheets edit warning',id,error);
+     }
+    }
+    if(warningChecked)Object.assign(result,{id_warning_checked:warningSource});
     await db.query("UPDATE sheet_configurations SET last_success_at=now(),last_checked_at=now(),sync_status='success',latest_error=NULL WHERE id=$1",[id]);
     await db.query("UPDATE sheet_sync_logs SET finished_at=now(),status='success',details=$2 WHERE id=$1",[log.id,JSON.stringify(result)]);
     return result;

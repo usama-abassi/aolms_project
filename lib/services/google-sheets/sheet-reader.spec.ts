@@ -5,6 +5,16 @@ const location=(index:number)=>({dimensionRange:{sheetId:7,dimension:'COLUMNS',s
 function google(headers:string[],metadata:any[]){return {request:vi.fn(async(path:string,init?:RequestInit)=>{if(path.endsWith(':batchUpdate')){const requests=JSON.parse(String(init?.body)).requests;for(const r of requests)if(r.createDeveloperMetadata)metadata.push(r.createDeveloperMetadata.developerMetadata);return {};}return path.endsWith('developerMetadata:search')?{matchedDeveloperMetadata:metadata.map(developerMetadata=>({developerMetadata}))}:path.includes('/values/')?{values:[headers,['42','2026-10-10','row-id']]}:{sheets:[{properties:{title:'October',sheetId:7,gridProperties:{columnCount:3}}}]};})};}
 const idColumn={metadataKey:'aolms_record_id',location:location(2)};
 describe('stable Google column identities',()=>{
+ it('removes only the legacy AOLMS warning on the configured tab',async()=>{
+  const description='AOLMS stable record identifiers — do not modify';
+  const warning={protectedRangeId:1,description,warningOnly:true};
+  const request=vi.fn().mockResolvedValueOnce({sheets:[
+   {properties:{title:'October'},protectedRanges:[warning,{...warning,protectedRangeId:2,warningOnly:false},{...warning,protectedRangeId:3,description:'Controller formulas'}]},
+   {properties:{title:'November'},protectedRanges:[{...warning,protectedRangeId:4}]},
+  ]}).mockResolvedValueOnce({});
+  await new SheetReader({request} as any).removeLegacyIdWarning('sheet','October');
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({requests:[{deleteProtectedRange:{protectedRangeId:1}}]});
+ });
  it('retries a changed revision and uses the rows from the stable read',async()=>{
   const mock=google(['Date','','__aolms_record_id'],[idColumn,{metadataKey:'aolms_column',metadataValue:JSON.stringify({id:'date-id',key:'work_date'}),location:location(0)}]);
   const request=mock.request.getMockImplementation()!;
