@@ -37,14 +37,16 @@ function DeliveryGrid({projectId,userId,serviceAssurance,month,fields,technician
  const focusCell=useGridFocus(table);
  const [notice,setNotice]=useState('');
  const [missingOnly,setMissingOnly]=useState(false);
- const missing=(value:string)=>!!value.trim()&&!technicians.some(t=>t.id===value);
+ const missing=({values}: (typeof grid.rows)[number])=>
+  ['resolved','closed','delivered'].includes(values.status?.trim().toLowerCase()??'')&&
+  !!values.team?.trim()&&!technicians.some(t=>t.id===values.team);
  const [search,setSearch]=useState(''),[status,setStatus]=useState(''),[team,setTeam]=useState('');
  const [sort,setSort]=useState({key:'date',ascending:false});
  const hasData=(row:(typeof grid.rows)[number])=>!!row.record||row.base_version!==null||row.draft_version>0||row.pending.length>0||hasCellData(row.values);
- const records=grid.rows.filter(hasData),missingCount=serviceAssurance?records.filter(r=>missing(r.values.team??'')).length:0;
+ const records=grid.rows.filter(hasData),missingCount=serviceAssurance?records.filter(missing).length:0;
  const statuses=[...new Set(records.map(r=>r.values.status).filter(Boolean))].sort();
  const sortValue=(value:string)=>sort.key==='date'?gridDate(value,false)??value:value;
- const matches=records.filter(r=>missingOnly?missing(r.values.team??''):
+ const matches=records.filter(r=>missingOnly?missing(r):
   (!status||r.values.status===status)&&(!team||r.values.team===team)&&
   (!search.trim()||Object.values(r.values).some(value=>value.toLowerCase().includes(search.trim().toLowerCase()))));
  const ordered=[...matches].sort((a,b)=>(sort.ascending?1:-1)*sortValue(a.values[sort.key]??'').localeCompare(sortValue(b.values[sort.key]??''),undefined,{numeric:true}));
@@ -107,7 +109,7 @@ function DeliveryGrid({projectId,userId,serviceAssurance,month,fields,technician
  if(!serviceAssurance&&f.key==='kpi_status')value=String(row.record?.kpi_status||'');
  return <td key={f.key} className={`relative border border-neutral-200 dark:border-neutral-700 ${row.state==='draft'?'bg-warning-50/40 dark:bg-warning-950/10':''}`}>
  {protectedCell&&<Lock aria-hidden="true" className="absolute right-1 top-1 h-3 w-3 text-neutral-400"/>}{row.errors[f.key]&&<span title={row.errors[f.key]} className="absolute right-0 top-0 h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent border-t-red-500"/>}
- {serviceAssurance&&f.key==='team'?<select aria-label={`Team, row ${index+1}`} data-cell={`${index}:${colIndex}`} value={value} className={`block min-w-48 border-0 p-2 text-sm focus:ring-2 focus:ring-primary-500 ${missing(value)?'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200':'bg-transparent'}`} title={missing(value)?'Technician not found':undefined} onPointerDown={()=>{tabStart.current=null;}} onChange={e=>grid.commit(row.id,f.key,e.target.value)} onKeyDown={e=>{if(e.currentTarget.dataset.gridEditing!=='true'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['Tab','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();move(index,colIndex,e.key,e.shiftKey,row.id);}}}><option value="">Select Team</option>{value&&!technicians.some(t=>t.id===value)&&<option value={value}>{value} (not found)</option>}{technicians.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select>:<PlainTextCell value={value} displayValue={serviceAssurance&&f.key==='date'?displayControllerDate(value):undefined} label={`${f.label}, row ${index+1}`} cell={`${index}:${colIndex}`} readOnly={protectedCell} error={row.errors[f.key]} onCommit={value=>grid.commit(row.id,f.key,value)} onCache={value=>grid.cache(row.id,f.key,value)} onSelect={()=>{tabStart.current=null;}} onMove={(key,shift)=>move(index,colIndex,key,shift,row.id)}/>}
+ {serviceAssurance&&f.key==='team'?<select aria-label={`Team, row ${index+1}`} data-cell={`${index}:${colIndex}`} value={value} className={`block min-w-48 border-0 p-2 text-sm focus:ring-2 focus:ring-primary-500 ${missing(row)?'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200':'bg-transparent'}`} title={missing(row)?'Technician not found':undefined} onPointerDown={()=>{tabStart.current=null;}} onChange={e=>grid.commit(row.id,f.key,e.target.value)} onKeyDown={e=>{if(e.currentTarget.dataset.gridEditing!=='true'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['Tab','Enter','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();move(index,colIndex,e.key,e.shiftKey,row.id);}}}><option value="">Select Team</option>{value&&!technicians.some(t=>t.id===value)&&<option value={value}>{value}{missing(row)?' (not found)':''}</option>}{technicians.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select>:<PlainTextCell value={value} displayValue={serviceAssurance&&f.key==='date'?displayControllerDate(value):undefined} label={`${f.label}, row ${index+1}`} cell={`${index}:${colIndex}`} readOnly={protectedCell} error={row.errors[f.key]} onCommit={value=>grid.commit(row.id,f.key,value)} onCache={value=>grid.cache(row.id,f.key,value)} onSelect={()=>{tabStart.current=null;}} onMove={(key,shift)=>move(index,colIndex,key,shift,row.id)}/>}
  </td>;})}</tr>;})}
  {!displayRows.length&&<tr><td colSpan={fields.length+1} className="p-8">{missingOnly?'No rows with unmatched technicians.':'No records yet. Add a row to begin.'}</td></tr>}
  </tbody></table></div></div></SpreadsheetInteraction>
