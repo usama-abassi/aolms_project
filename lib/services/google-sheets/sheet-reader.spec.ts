@@ -5,15 +5,27 @@ const location=(index:number)=>({dimensionRange:{sheetId:7,dimension:'COLUMNS',s
 function google(headers:string[],metadata:any[]){return {request:vi.fn(async(path:string,init?:RequestInit)=>{if(path.endsWith(':batchUpdate')){const requests=JSON.parse(String(init?.body)).requests;for(const r of requests)if(r.createDeveloperMetadata)metadata.push(r.createDeveloperMetadata.developerMetadata);return {};}return path.endsWith('developerMetadata:search')?{matchedDeveloperMetadata:metadata.map(developerMetadata=>({developerMetadata}))}:path.includes('/values/')?{values:[headers,['42','2026-10-10','row-id']]}:{sheets:[{properties:{title:'October',sheetId:7,gridProperties:{columnCount:3}}}]};})};}
 const idColumn={metadataKey:'aolms_record_id',location:location(2)};
 describe('stable Google column identities',()=>{
- it('removes only the legacy AOLMS warning on the configured tab',async()=>{
+ it('removes every AOLMS protection on every tab and leaves user protections',async()=>{
   const description='AOLMS stable record identifiers — do not modify';
   const warning={protectedRangeId:1,description,warningOnly:true};
   const request=vi.fn().mockResolvedValueOnce({sheets:[
    {properties:{title:'October'},protectedRanges:[warning,{...warning,protectedRangeId:2,warningOnly:false},{...warning,protectedRangeId:3,description:'Controller formulas'}]},
-   {properties:{title:'November'},protectedRanges:[{...warning,protectedRangeId:4}]},
+   {properties:{title:'November Faults'},protectedRanges:[{...warning,protectedRangeId:4,description:'AOLMS stable record identifiers - do not modify'}]},
+   {properties:{title:'Empty'}},
   ]}).mockResolvedValueOnce({});
-  await new SheetReader({request} as any).removeLegacyIdWarning('sheet','October');
-  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({requests:[{deleteProtectedRange:{protectedRangeId:1}}]});
+  await expect(new SheetReader({request} as any).removeAolmsProtections('sheet')).resolves.toBe(3);
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({requests:[1,2,4].map(protectedRangeId=>({deleteProtectedRange:{protectedRangeId}}))});
+ });
+ it('makes no write when no AOLMS protection remains',async()=>{
+  const request=vi.fn().mockResolvedValueOnce({sheets:[{properties:{title:'October'},protectedRanges:[{protectedRangeId:3,description:'Controller formulas'}]}]});
+  await expect(new SheetReader({request} as any).removeAolmsProtections('sheet')).resolves.toBe(0);
+  expect(request).toHaveBeenCalledOnce();
+ });
+ it('never creates a protected range while setting up identifiers',async()=>{
+  const mock=google(['Date'],[]);
+  await new SheetReader(mock as any).read('sheet','October',[{key:'work_date',label:'Date'}]);
+  const bodies=mock.request.mock.calls.filter(c=>c[0].endsWith(':batchUpdate')).map(c=>String(c[1]?.body));
+  expect(bodies.length).toBeGreaterThan(0);expect(bodies.some(b=>/protect|warningOnly/i.test(b))).toBe(false);
  });
  it('retries a changed revision and uses the rows from the stable read',async()=>{
   const mock=google(['Date','','__aolms_record_id'],[idColumn,{metadataKey:'aolms_column',metadataValue:JSON.stringify({id:'date-id',key:'work_date'}),location:location(0)}]);

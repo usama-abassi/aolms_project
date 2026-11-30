@@ -16,10 +16,10 @@ beforeEach(()=>{
  vi.clearAllMocks();currentVersion=1;snapshots=[{record_id:id,remote_values:values,last_local_values:orderValues(record)}];
  state.revision.mockResolvedValue({version:'2'});state.save.mockResolvedValue({...record,version:2});
  state.read.mockResolvedValue({columns,rows:[{id,index:1,values:{...values,actioned:'Delivered'}}],identify:vi.fn()});
- state.query.mockImplementation(async(sql:string)=>{
+ state.query.mockImplementation(async(sql:string,params?:any[])=>{
   if(sql.includes('FROM assurance_tickets t'))return [record];
   if(sql.startsWith('SELECT * FROM sheet_sync_records'))return snapshots;
-  if(sql.includes('SELECT id,project_id,version'))return [{id,project_id:project,version:currentVersion}];
+  if(sql.includes('SELECT id,project_id,version'))return params?.[0]===id?[{id,project_id:project,version:currentVersion}]:[];
   return [];
  });
 });
@@ -46,7 +46,7 @@ describe('incremental synchronization',()=>{
   const other='d1234567-1234-4123-8123-123456789012';
   state.read.mockResolvedValue({columns,rows:[{id,index:1,values:{...values,technician_id:'Habib'}},{id:other,index:2,values:{...values,ticket_number:'T2'}}],identify:vi.fn()});
   const query=state.query.getMockImplementation()!;
-  state.query.mockImplementation((sql:string,args?:any[])=>sql.includes('SELECT id,project_id,version')&&args?.[0]===other?Promise.resolve([]):query(sql));
+  state.query.mockImplementation((sql:string,args?:any[])=>sql.includes('SELECT id,project_id,version')&&args?.[0]===other?Promise.resolve([]):query(sql,args));
   await expect(run()).resolves.toMatchObject({records:2});
   expect(state.save.mock.calls[0]).toMatchObject([{id,values:{technician_id:'Habib'}},{role:'controller'},{sheetImport:true}]);
  });
@@ -94,7 +94,30 @@ describe('incremental synchronization',()=>{
  });
  it('matches the same record after sorting or inserting Sheet rows',async()=>{state.read.mockResolvedValue({columns,rows:[{id,index:99,values:{...values,actioned:'Delivered'}}],identify:vi.fn()});await run();expect(state.save.mock.calls[0][0]).toMatchObject({id,base_version:1});});
  it('retains records missing from Sheets and marks only their mapping',async()=>{state.read.mockResolvedValue({columns,rows:[],identify:vi.fn()});await expect(run()).resolves.toMatchObject({missing_preserved:1});expect(state.save).not.toHaveBeenCalled();expect(state.query.mock.calls.some(c=>c[0].startsWith('DELETE'))).toBe(false);expect(state.query.mock.calls.some(c=>c[0].includes('remote_deleted=true'))).toBe(true);});
- it('rejects duplicate stable row IDs before importing',async()=>{state.read.mockResolvedValue({columns,rows:[{id,index:1,values},{id,index:2,values:{...values,ticket_number:"T2"}}],identify:vi.fn()});await expect(run()).rejects.toThrow('Duplicate');expect(state.save).not.toHaveBeenCalled();});
+ it('gives a row copied with its stable ID a new ID instead of failing',async()=>{
+  const identify=vi.fn(),copy={...values,ticket_number:'T2'};
+  state.read.mockResolvedValueOnce({columns,rows:[{id,index:1,values},{id,index:2,values:copy}],identify})
+   .mockImplementationOnce(async()=>({columns,rows:[{id,index:1,values},{id:identify.mock.calls[0][0][0].id,index:2,values:copy}],identify}));
+  await expect(run()).resolves.toMatchObject({records:1});
+  const [assignment]=identify.mock.calls[0][0];
+  expect(assignment.index).toBe(2);expect(assignment.id).not.toBe(id);
+  expect(state.save).toHaveBeenCalledOnce();expect(state.save.mock.calls[0][0]).toMatchObject({id:assignment.id,values:{ticket_number:'T2'}});
+ });
+ it('keeps the stable ID on the row whose ticket matches when the copy is above the original',async()=>{
+  const identify=vi.fn(),copy={...values,ticket_number:'T2'};
+  state.read.mockResolvedValueOnce({columns,rows:[{id,index:1,values:copy},{id,index:2,values}],identify})
+   .mockImplementationOnce(async()=>({columns,rows:[{id:identify.mock.calls[0][0][0].id,index:1,values:copy},{id,index:2,values}],identify}));
+  await run();
+  expect(identify.mock.calls[0][0]).toEqual([{index:1,id:expect.not.stringMatching(id)}]);
+ });
+ it('re-matches a row whose stable ID was edited to invalid text',async()=>{
+  const identify=vi.fn(),edited={...values,actioned:'Delivered'};
+  state.read.mockResolvedValueOnce({columns,rows:[{id:'typed by user',index:1,values:edited}],identify})
+   .mockResolvedValueOnce({columns,rows:[{id,index:1,values:edited}],identify});
+  await run();
+  expect(identify).toHaveBeenCalledWith([{index:1,id}]);
+  expect(state.save.mock.calls[0][0]).toMatchObject({id,values:{actioned:'Delivered'}});
+ });
  it('does not overwrite a simultaneous controller save',async()=>{currentVersion=2;await expect(run()).rejects.toThrow('edited this row');expect(state.save).not.toHaveBeenCalled();});
  it('does not import unchanged remote records again',async()=>{state.read.mockResolvedValue({columns,rows:[{id,index:1,values}],identify:vi.fn()});await expect(run()).resolves.toMatchObject({records:0});expect(state.save).not.toHaveBeenCalled();});
 });

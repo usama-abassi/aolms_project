@@ -26,6 +26,10 @@ export class SheetSyncService{
    if(!c)throw new BadRequestException('Configuration not found');
    const [guard]=await lock.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['sheet-sync:'+c.spreadsheet_id]);
    if(!guard.locked)return {status:'already_running'};
+   // Runs on every sync (manual and hourly), before any step that can fail, so no AOLMS editing warning survives.
+   let protectionsRemoved=0;
+   try{protectionsRemoved=await new SheetReader().removeAolmsProtections(c.spreadsheet_id);}
+   catch(error){console.warn('Could not remove AOLMS Google Sheets protections',id,error);}
    if(c.sync_status==='review_required')throw new ConflictException('Synchronization identifiers need review before retrying');
    const [log]=await db.query('INSERT INTO sheet_sync_logs(configuration_id) VALUES($1) RETURNING id',[id]);
    await db.query("UPDATE sheet_configurations SET last_attempt_at=now(),sync_status='running',latest_error=NULL WHERE id=$1",[id]);
@@ -36,19 +40,7 @@ export class SheetSyncService{
     const updated=await applyOutboundChanges(c);
     const assigned=c.code==='SERVICE_ASSURANCE'?await reconcileDeliveryTeams(c.project_id,c.month_key,actor.userId,c.id):0;
     Object.assign(result,{outbound_cells_updated:updated,technicians_auto_assigned:assigned,inbound_ms:inboundMs,outbound_ms:Math.round(performance.now()-started-inboundMs)});
-    const warningSource=fingerprint([c.spreadsheet_id,c.tab_name]);
-    const [previous]=await db.query("SELECT details->>'id_warning_checked' AS source FROM sheet_sync_logs WHERE configuration_id=$1 AND status='success' ORDER BY finished_at DESC LIMIT 1",[id]);
-    let warningChecked=previous?.source===warningSource;
-    if(!warningChecked){
-     try{
-      await new SheetReader().removeLegacyIdWarning(c.spreadsheet_id,c.tab_name);
-      warningChecked=true;
-     }catch(error){
-      // Retrying protection cleanup must not block controller data synchronization.
-      console.warn('Could not remove legacy Google Sheets edit warning',id,error);
-     }
-    }
-    if(warningChecked)Object.assign(result,{id_warning_checked:warningSource});
+    if(protectionsRemoved)Object.assign(result,{protections_removed:protectionsRemoved});
     await db.query("UPDATE sheet_configurations SET last_success_at=now(),last_checked_at=now(),sync_status='success',latest_error=NULL WHERE id=$1",[id]);
     await db.query("UPDATE sheet_sync_logs SET finished_at=now(),status='success',details=$2 WHERE id=$1",[log.id,JSON.stringify(result)]);
     return result;
@@ -112,6 +104,17 @@ export class SheetSyncService{
   }
   const rows=[...latest.values()].sort((a,b)=>a.index-b.index);
   for(const row of rows)normalize(row.values);
+  // The ID column is not protected. A mistyped ID, or a row copied together with its ID, is re-matched
+  // by ticket (and rewritten) instead of failing the whole synchronization.
+  const idOwners=new Map<string,(typeof rows)[number]>();
+  for(const row of rows){
+   if(!row.id)continue;
+   try{uuid(row.id);}catch{row.id='';continue;}
+   const owner=idOwners.get(row.id);
+   if(!owner){idOwners.set(row.id,row);continue;}
+   const ticket=(locals.get(row.id)?.values.ticket_number??byId.get(row.id)?.remote_values?.ticket_number)?.trim();
+   if(ticket&&row.values.ticket_number===ticket&&owner.values.ticket_number!==ticket){owner.id='';idOwners.set(row.id,row);}else row.id='';
+  }
   const existingByTicket=new Map([...locals].map(([id,l])=>[l.values.ticket_number?.trim(),id]));
   const assignments:Array<{index:number;id:string}>=[],seen=new Set<string>();
   const skipped=new Set<number>();

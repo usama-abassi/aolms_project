@@ -7,17 +7,24 @@ export type SheetSnapshot={sheetId:number;idColumn:number;columns:SyncColumn[];r
 function columnIndex(letter: string) {
  return [...letter].reduce((index, character) => index * 26 + character.charCodeAt(0) - 64, 0) - 1;
 }
+// Matches the description AOLMS used ("AOLMS stable record identifiers — do not modify") with any dash or spacing.
+export const isAolmsProtection=(description:unknown)=>typeof description==='string'&&/^\s*AOLMS\b/i.test(description);
 export class SheetReader{
  constructor(private google=new GoogleSheetsClient()){}
- async removeLegacyIdWarning(id:string,tabName:string){
+ /**
+  * AOLMS never protects cells. Older versions added a protected range (warning-only) over the record ID
+  * column, which Google copies along with duplicated tabs and can widen as columns move. Remove every
+  * AOLMS-created protected range or protected sheet, strict or warning-only, on every tab of the spreadsheet.
+  * Protections created by people (any other description) are left untouched.
+  */
+ async removeAolmsProtections(id:string){
   const base=`sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
   const doc=await this.google.request(base+'?fields=sheets(properties(title),protectedRanges(protectedRangeId,description,warningOnly))');
-  const tab=doc.sheets?.find((sheet:any)=>sheet.properties.title===tabName);
-  if(!tab)throw new BadRequestException('Configured Google Sheet tab was not found');
-  const requests=(tab.protectedRanges??[])
-   .filter((range:any)=>range.warningOnly===true&&range.description==='AOLMS stable record identifiers — do not modify'&&Number.isInteger(range.protectedRangeId))
+  const requests=(doc.sheets??[]).flatMap((sheet:any)=>sheet.protectedRanges??[])
+   .filter((range:any)=>isAolmsProtection(range.description)&&Number.isInteger(range.protectedRangeId))
    .map((range:any)=>({deleteProtectedRange:{protectedRangeId:range.protectedRangeId}}));
   if(requests.length)await this.google.request(base+':batchUpdate',{method:'POST',body:JSON.stringify({requests})});
+  return requests.length;
  }
  async read(id:string,tabName:string,known:Array<{key:string;label:string;column?:string;excelColumn?:string}>,allowInitialize=true,depth=0,revisionRetries=2):Promise<SheetSnapshot>{
   if(depth>3)throw new ConflictException('Identity review: repeated column changes during identifier setup. Retry after reviewing the tab.');
