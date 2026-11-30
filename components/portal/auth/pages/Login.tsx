@@ -165,6 +165,10 @@ const Login: React.FC = () => {
             © {new Date().getFullYear()} AOLMS · All rights reserved ·{' '}
             <a href="mailto:support@aolms.com" className="text-primary-600 dark:text-primary-400 hover:underline">Support</a>
           </p>
+          <nav aria-label="Legal" className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-primary-600 dark:text-primary-400">
+            <Link href="/privacypolicy" className="hover:underline">Privacy Policy</Link>
+            <Link href="/termsofservice" className="hover:underline">Terms of Service</Link>
+          </nav>
         </div>
       </div>
       </div>

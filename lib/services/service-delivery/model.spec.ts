@@ -71,6 +71,8 @@ it.each([
  ['New','F50','New with FTTR','New with FTTR'],
  ['New','F50','New','New with FTTR'],
  ['New','','New with FTTR','New'],
+ ['Upgrade','F50','New with FTTR','New with FTTR'],
+ ['Upgrade','F50','Upgrade','New with FTTR'],
  ['External','F50','External','External'],
 ])('uses controller FTTR details to classify new orders (%s / %s)',(order_type,fttr_type,response,expected)=>{
  const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type,fttr_type}}};
@@ -79,6 +81,29 @@ it.each([
  expect(audit.controllerOrderType).toBe(expected);
  expect(deliveryRow(audit)[3]).toBe(expected);
  expect(orderValues(order).order_type).toBe(order_type);
+});
+
+it('uses the submitted technician close type when the controller entered Upgrade',()=>{
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,connection_type:' Upgrade '}}};
+ const audit=auditOrder(order,[{...submission,delivery_fields:{...submission.delivery_fields,G:'Home Pass'}}],[]);
+ expect(audit.closeType).toBe('Correct');
+ expect(audit.ready).toBe(true);
+ expect(deliveryRow(audit)[4]).toBe('Home Pass');
+ expect(audit.order.connection_type).toBe(' Upgrade ');
+ const missing=auditOrder(order,[{...submission,delivery_fields:{...submission.delivery_fields,G:''}}],[]);
+ expect(missing.issues).toContain('Close Type Issue');
+});
+
+it.each(['Internal','External','Internal - Shift (Modify)','External - Shift (Modify) with FTTR'])('skips ONT and PO validation for %s',(order_type)=>{
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type,nce_sn:''}}};
+ const audit=auditOrder(order,[{...submission,delivery_fields:{...submission.delivery_fields,E:order_type}}],[]);
+ expect(audit).toMatchObject({ready:true,ontStatus:'Not applicable',poNumber:'',material:null});
+});
+
+it('checks ONT and PO for other matching order types',()=>{
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'Other',nce_sn:''}}};
+ const audit=auditOrder(order,[{...submission,delivery_fields:{...submission.delivery_fields,E:'Other'}}],[]);
+ expect(audit.issues).toContain('ONT Lookup Issue: Missing Nce SN');
 });
 
 

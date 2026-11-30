@@ -28,13 +28,20 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const s=submitted.find(s=>s.technician_id===t.technician_id)||submitted[0];
  const r=s?responseValues(s,t):{};
  const rawOrderType=o.order_type.trim();
- const controllerOrderType=orderTypeFamily(rawOrderType)==='new'?(o.fttr_type.trim()?'New with FTTR':'New'):rawOrderType;
- const orderType=compare(orderTypeFamily(controllerOrderType),orderTypeFamily(r.E),!!s),closeType=compare(o.connection_type,r.G,!!s);
+ const family=orderTypeFamily(rawOrderType);
+ const shiftOrder=family==='internal'||family==='external';
+ const hasFttr=!!o.fttr_type.trim();
+ const resolvedOrderType=hasFttr&&!shiftOrder?'New with FTTR':family==='new'?'New':rawOrderType;
+ const technicianOrderType=orderTypeFamily(r.E);
+ const orderType=s&&hasFttr&&norm(r.E)?'Correct':compare(orderTypeFamily(resolvedOrderType),technicianOrderType,!!s);
+ const useTechnicianCloseType=norm(o.connection_type)==='upgrade'&&!!norm(r.G);
+ const resolvedCloseType=useTechnicianCloseType?r.G.trim():o.connection_type;
+ const closeType=compare(resolvedCloseType,r.G,!!s);
  const issues:string[]=[];
  if(!s)issues.push('Pending Submission');else {if(orderType==='Issue')issues.push('Order Type Issue');if(closeType==='Issue')issues.push('Close Type Issue');}
  if(norm(o.actioned)!=='delivered')issues.push('Actioned is not Delivered');
  if(submitted.length>1&&!submitted.some(s=>s.technician_id===t.technician_id))issues.push('Multiple submitted responses require review');
- const requiresOnt=['new','upgrade','new (provide)','new (provide) with fttr','new with fttr'].includes(norm(controllerOrderType));
+ const requiresOnt=!shiftOrder;
  const matches=[...new Map(inventory.filter(i=>norm(i.serial_number)===norm(o.nce_sn)).map(i=>{
   const model=norm(i.model);
   const modelKey=['8x ont','x8'].includes(model)?'x8':model;
@@ -51,7 +58,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
 
- return {id:t.id,order:o,controllerOrderType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,material,issues,mappingIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?controllerOrderType:'',externalOrderType:orderType==='Correct'?controllerOrderType:''};
+ return {id:t.id,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,material,issues,mappingIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // Verified by the response-column references and matching material descriptions, not row offsets.
@@ -62,7 +69,7 @@ export function deliveryRow(a:AuditOrder){
  for(const [index,key]of Object.entries(direct)){const value=r[key]??'';row[Number(index)]=value.trim()&&responseFields.find(f=>f.key===key)?.type==='number'?Number(value):value;}
  // Form timestamps are displayed in Bahrain, matching the Controller spreadsheet.
  row[0]=a.submission?.submitted_at?new Date(a.submission.submitted_at).getTime()/86400000+25569+3/24:'';
- row[1]=r.C||a.technician;row[2]=a.order.ticket_number;row[3]=a.internalOrderType;row[4]=a.order.connection_type;row[30]=a.poNumber;
+ row[1]=r.C||a.technician;row[2]=a.order.ticket_number;row[3]=a.internalOrderType;row[4]=a.resolvedCloseType;row[30]=a.poNumber;
  const sum=(keys:string[])=>keys.reduce((n,k)=>n+(Number(r[k])||0),0);
  // The customer groups Wi-Fi 6 and F50 ONT quantities in column AB.
  if(a.material){
