@@ -1,13 +1,14 @@
 import 'server-only';
 import {db,type Database} from '@/lib/db';
 import type {Actor} from '@/lib/auth';
+import {BadRequestException} from '@/lib/http';
 import {GoogleSheetsClient} from './google-client';
 
 export const ONT_SPREADSHEET_ID='1eAKOF1uR7bYygG0FgI9RePNIJ_0mZDGvdwdPtULdm8U';
 export const ONT_SPREADSHEET_URL=`https://docs.google.com/spreadsheets/d/${ONT_SPREADSHEET_ID}/edit`;
 export const ONT_SYNC_SOURCE_FILE=`google:${ONT_SPREADSHEET_ID}`;
 
-type Source={model:string;sheet:string;range:string;serial:number;po:number;item?:number;description?:number};
+type Source={model:string;sheet:string;aliases?:string[];range:string;serial:number;po:number;item?:number;description?:number};
 export const ontSources:Source[]=[
  {model:'W6',sheet:'Wifi 6 ONT Summary',range:'H2:K',serial:0,item:1,description:2,po:3},
  {model:'H5',sheet:'Voice H5 ONT Summary',range:'B4:D',serial:0,item:1,po:2},
@@ -20,7 +21,7 @@ export const ontSources:Source[]=[
  {model:'iFTTRF50 - 91',sheet:'FTTR F50 AP',range:'D2:H',serial:3,item:0,description:1,po:4},
  {model:'iFTTR F50 600',sheet:'IFTTR F50 600',range:'D2:H',serial:3,item:0,description:1,po:4},
  {model:'Saas - 25',sheet:'Saas F50',range:'A2:G',serial:3,item:0,description:5,po:6},
- {model:'FTTR / F30 AP received in aug',sheet:'Copy of FTTR received august 20',range:'D2:H',serial:3,item:0,description:1,po:4},
+ {model:'FTTR / F30 AP received in aug',sheet:'Copy of FTTR received august 20',aliases:['FTTR received august 2026'],range:'D2:H',serial:3,item:0,description:1,po:4},
 ];
 
 export type OntSheetRecord={source_sheet:string;source_row:number;data:Record<string,string|number>;original_data:Record<string,string|number>};
@@ -65,8 +66,9 @@ export class OntSheetSyncService{
    const sheets:Array<{properties:{title:string;gridProperties:{rowCount:number}}}>=metadata.sheets??[];
    const query=new URLSearchParams({valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'});
    for(const source of ontSources){
-    const sheet=sheets.find(item=>item.properties.title===source.sheet)??sheets.find(item=>item.properties.title.trim().toLowerCase()===source.sheet.trim().toLowerCase());
-    if(!sheet)throw new Error(`ONT source tab "${source.sheet}" was not found in the fixed inventory workbook`);
+    const names=[source.sheet,...source.aliases??[]];
+    const sheet=names.map(name=>sheets.find(item=>item.properties.title===name)??sheets.find(item=>item.properties.title.trim().toLowerCase()===name.trim().toLowerCase())).find(Boolean);
+    if(!sheet)throw new BadRequestException(`ONT source tab "${source.sheet}" was not found in the fixed inventory workbook`);
     const range=fitRange(source.range,sheet.properties.gridProperties.rowCount);
     query.append('ranges',`'${sheet.properties.title.replace(/'/g,"''")}'!${range}`);
    }
