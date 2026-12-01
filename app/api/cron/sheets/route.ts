@@ -1,6 +1,7 @@
 import {after} from 'next/server';
 import {db} from '@/lib/db';
 import {SheetSyncService} from '@/lib/services/google-sheets/sync-service';
+import {OntSheetSyncService} from '@/lib/services/google-sheets/ont-sheet-sync';
 export const runtime='nodejs';
 export const maxDuration=300;
 export async function GET(request:Request){
@@ -26,4 +27,6 @@ async function syncConfiguredSheets(){
    await new SheetSyncService().run(c.id,{userId:c.created_by,role:c.role});
   }catch(e){const message=e instanceof Error?e.message:'Synchronization failed';await db.query("UPDATE sheet_configurations SET sync_status='error',latest_error=$2,last_attempt_at=now() WHERE id=$1 AND sync_status<>'review_required'",[c.id,message]);}}
  }));
+ const [owner]=await db.query(`SELECT p.id user_id,p.role FROM ont_sheet_sync_state s LEFT JOIN google_oauth_connection g ON g.id=1 AND g.enabled JOIN profiles p ON p.id=COALESCE(s.created_by,g.connected_by) WHERE s.id=1 AND p.is_active AND p.role IN ('admin','controller')`);
+ if(owner)try{await new OntSheetSyncService().run({userId:owner.user_id,role:owner.role});}catch(error){console.error('ONT Sheet synchronization failed',error instanceof Error?error.message:error);}
 }

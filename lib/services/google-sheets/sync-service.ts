@@ -95,12 +95,16 @@ export class SheetSyncService{
   const latest=new Map<string,(typeof sheet.rows)[number]>();
   let duplicates=0;
   const inMonth=(row:(typeof sheet.rows)[number])=>recordMonth(controllerDate(row.values[dateKey]||'',c.month_key)||locals.get(row.id)?.values[dateKey]||'')===c.month_key;
+  const delivered=(row:(typeof sheet.rows)[number])=>delivery&&row.values.actioned?.trim().toLowerCase()==='delivered';
   for(const row of sheet.rows){
    const ticket=row.values[identifier?.key??'ticket_number']?.trim();
    if(!ticket)continue;
    const prior=latest.get(ticket);
    if(prior)duplicates++;
-   if(!prior||(inMonth(row)===inMonth(prior)?row.index>prior.index:inMonth(row)))latest.set(ticket,row);
+   const preferred=!prior||(inMonth(row)!==inMonth(prior)
+    ?inMonth(row)
+    :delivered(row)!==delivered(prior)?delivered(row):row.index>prior.index);
+   if(preferred)latest.set(ticket,row);
   }
   const rows=[...latest.values()].sort((a,b)=>a.index-b.index);
   for(const row of rows)normalize(row.values);

@@ -7,6 +7,7 @@ import {BadRequestException,ConflictException,ForbiddenException,NotFoundExcepti
 import {serviceAssuranceFields,serviceAssuranceResponseFields} from '@/lib/service-assurance-fields';
 import {needsAssuranceResponse,hasAssuranceAnswer,invalidAssuranceQuantities,assurancePOLookup,assuranceMaterialOutput} from '@/lib/service-assurance-rules'
 import {gridDate} from './assurance-tickets/grid-values';
+import {ONT_SYNC_SOURCE_FILE} from './google-sheets/ont-sheet-sync';
 
 function textValues(input:unknown,keys:string[]){
  if(!input||typeof input!=='object'||Array.isArray(input))throw new BadRequestException('Text values are required');
@@ -83,7 +84,7 @@ export class ServiceAssurance{
   await this.project(projectId)
   const rows=await this.authoritative(projectId)
   const serials=[...new Set(rows.map(r=>String(r.raw_values.new_serial||'').trim().toLowerCase()).filter(Boolean))]
-  const equipment=serials.length?await this.db.query("SELECT data FROM equipment_records WHERE kind='ont' AND lower(btrim(data->>'serial_number'))=ANY($1::text[])",[serials]):[]
+  const equipment=serials.length?await this.db.query("WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active) SELECT data FROM equipment_records WHERE kind='ont' AND lower(btrim(data->>'serial_number'))=ANY($1::text[]) AND (NOT (SELECT active FROM synced) OR source_file=$2 OR source_file IS NULL OR source_file NOT LIKE 'ONT UPDATE .xlsx%')",[serials,ONT_SYNC_SOURCE_FILE]):[]
   return rows.filter(r=>r.technician_id&&needsAssuranceResponse(r.raw_values)).map(r=>{
    const v=r.raw_values,serial=String(v.new_serial||'').trim().toLowerCase()
    const po=serial?assurancePOLookup(equipment.filter(e=>String(e.data.serial_number||'').trim().toLowerCase()===serial).map(e=>e.data)):{po_number:'',po_status:'Not required'}

@@ -92,6 +92,22 @@ describe('incremental synchronization',()=>{
   await expect(run()).resolves.toMatchObject({records:1});
   expect(state.save.mock.calls[0][0]).toMatchObject({id,values:{actioned:'Delivered'}});
  });
+ it('prioritizes an older Delivered row over the latest duplicate in the configured month',async()=>{
+  state.read.mockResolvedValue({columns,rows:[
+   {id,index:2,values:{...values,work_date:'2026-10-10',actioned:'Delivered'}},
+   {id,index:3,values:{...values,work_date:'2026-10-20',actioned:'Rejected'}}
+  ],identify:vi.fn()});
+  await expect(run()).resolves.toMatchObject({records:1,duplicates_skipped:1});
+  expect(state.save.mock.calls[0][0]).toMatchObject({id,values:{work_date:'2026-10-10',actioned:'Delivered'}});
+ });
+ it('uses the latest row when repeated tickets have the same delivery priority',async()=>{
+  state.read.mockResolvedValue({columns,rows:[
+   {id,index:2,values:{...values,work_date:'2026-10-10',actioned:'Delivered'}},
+   {id,index:3,values:{...values,work_date:'2026-10-20',actioned:'Delivered'}}
+  ],identify:vi.fn()});
+  await run();
+  expect(state.save.mock.calls[0][0]).toMatchObject({id,values:{work_date:'2026-10-20',actioned:'Delivered'}});
+ });
  it('matches the same record after sorting or inserting Sheet rows',async()=>{state.read.mockResolvedValue({columns,rows:[{id,index:99,values:{...values,actioned:'Delivered'}}],identify:vi.fn()});await run();expect(state.save.mock.calls[0][0]).toMatchObject({id,base_version:1});});
  it('retains records missing from Sheets and marks only their mapping',async()=>{state.read.mockResolvedValue({columns,rows:[],identify:vi.fn()});await expect(run()).resolves.toMatchObject({missing_preserved:1});expect(state.save).not.toHaveBeenCalled();expect(state.query.mock.calls.some(c=>c[0].startsWith('DELETE'))).toBe(false);expect(state.query.mock.calls.some(c=>c[0].includes('remote_deleted=true'))).toBe(true);});
  it('gives a row copied with its stable ID a new ID instead of failing',async()=>{
