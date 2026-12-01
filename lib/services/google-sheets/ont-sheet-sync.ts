@@ -9,18 +9,18 @@ export const ONT_SYNC_SOURCE_FILE=`google:${ONT_SPREADSHEET_ID}`;
 
 type Source={model:string;sheet:string;range:string;serial:number;po:number;item?:number;description?:number};
 export const ontSources:Source[]=[
- {model:'W6',sheet:'Wifi 6 ONT Summary',range:'H2:K26440',serial:0,item:1,description:2,po:3},
- {model:'H5',sheet:'Voice H5 ONT Summary',range:'B4:D5870',serial:0,item:1,po:2},
- {model:'X8',sheet:'8X ONT ',range:'B1:D818',serial:0,po:2},
- {model:'W5',sheet:'W5',range:'I2000:M5957',serial:0,description:2,po:4},
- {model:'Amwaj',sheet:'Amwaj',range:'A2:C618',serial:0,po:2},
- {model:'FTTR',sheet:'FTTR',range:'E2:H1593',serial:0,item:1,description:2,po:3},
+ {model:'W6',sheet:'Wifi 6 ONT Summary',range:'H2:K',serial:0,item:1,description:2,po:3},
+ {model:'H5',sheet:'Voice H5 ONT Summary',range:'B4:D',serial:0,item:1,po:2},
+ {model:'X8',sheet:'8X ONT ',range:'B1:D',serial:0,po:2},
+ {model:'W5',sheet:'W5',range:'I2000:M',serial:0,description:2,po:4},
+ {model:'Amwaj',sheet:'Amwaj',range:'A2:C',serial:0,po:2},
+ {model:'FTTR',sheet:'FTTR',range:'E2:H',serial:0,item:1,description:2,po:3},
  {model:'W6 Retrived',sheet:'Wifi 6 ONT Summary',range:'H12601:K13667',serial:0,item:1,description:2,po:3},
- {model:'FTTRF50',sheet:'FTTR F50',range:'D2:H5940',serial:3,item:0,description:1,po:4},
- {model:'iFTTRF50 - 91',sheet:'FTTR F50 AP',range:'D2:H552',serial:3,item:0,description:1,po:4},
- {model:'iFTTR F50 600',sheet:'IFTTR F50 600',range:'D2:H601',serial:3,item:0,description:1,po:4},
- {model:'Saas - 25',sheet:'Saas F50',range:'A2:G91',serial:3,item:0,description:5,po:6},
- {model:'FTTR / F30 AP received in aug',sheet:'Copy of FTTR received august 20',range:'D2:H61',serial:3,item:0,description:1,po:4},
+ {model:'FTTRF50',sheet:'FTTR F50',range:'D2:H',serial:3,item:0,description:1,po:4},
+ {model:'iFTTRF50 - 91',sheet:'FTTR F50 AP',range:'D2:H',serial:3,item:0,description:1,po:4},
+ {model:'iFTTR F50 600',sheet:'IFTTR F50 600',range:'D2:H',serial:3,item:0,description:1,po:4},
+ {model:'Saas - 25',sheet:'Saas F50',range:'A2:G',serial:3,item:0,description:5,po:6},
+ {model:'FTTR / F30 AP received in aug',sheet:'Copy of FTTR received august 20',range:'D2:H',serial:3,item:0,description:1,po:4},
 ];
 
 export type OntSheetRecord={source_sheet:string;source_row:number;data:Record<string,string|number>;original_data:Record<string,string|number>};

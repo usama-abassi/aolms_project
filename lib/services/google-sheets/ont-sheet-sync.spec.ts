@@ -18,7 +18,7 @@ describe('ONT inventory Sheet synchronization',()=>{
   expect(parseOntSourceRanges(ranges)).toEqual([{
    source_sheet:'FTTRF50',source_row:2,
    data:{serial_number:'SERIALNUMBER01',po_number:'4910004965',model:'FTTRF50',quantity:1,item_code:'10000646'},
-   original_data:{source_sheet:'FTTR F50',source_range:'D2:H5940',description:'F50 ONT'},
+   original_data:{source_sheet:'FTTR F50',source_range:'D2:H',description:'F50 ONT'},
   }]);
  });
 });
