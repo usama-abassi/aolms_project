@@ -26,7 +26,9 @@ export class GoogleSheetsClient{
    if(response.status===401)throw new BadRequestException('Google authorization is no longer valid. Remove and reconnect the account in Configuration → Google Account.');
    if(response.status===403)throw new BadRequestException('Google denied access. Enable Sheets/Drive APIs and ensure the connected account can edit this spreadsheet; for service accounts, share the spreadsheet with that email.');
    if(response.status===404)throw new BadRequestException('Spreadsheet was deleted or the connected Google account cannot access it.');
-   throw new BadRequestException(`Google API request failed (${response.status}). Retry later or check the spreadsheet and tab.`);
+   let detail='';
+   try{const error=await response.json();detail=String(error?.error?.message??'').trim();}catch{}
+   throw new BadRequestException(`Google API request failed (${response.status})${detail?`: ${detail}`:'. Retry later or check the spreadsheet and tab.'}`);
   }
  }
  async validate(spreadsheetId:string,tabName:string){

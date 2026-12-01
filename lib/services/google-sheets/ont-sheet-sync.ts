@@ -26,6 +26,11 @@ export const ontSources:Source[]=[
 export type OntSheetRecord={source_sheet:string;source_row:number;data:Record<string,string|number>;original_data:Record<string,string|number>};
 const value=(row:unknown[],index:number|undefined)=>index===undefined?'':String(row[index]??'').trim();
 const firstRow=(range:string)=>Number(/\d+/.exec(range)?.[0]??1);
+function fitRange(range:string,rowCount:number){
+ const match=/^([A-Z]+)(\d+):([A-Z]+)(\d+)?$/.exec(range);
+ if(!match||!match[4])return range;
+ return `${match[1]}${match[2]}:${match[3]}${Math.min(Number(match[4]),rowCount)}`;
+}
 
 export function parseOntSourceRanges(valueRanges:Array<{values?:unknown[][]}>){
  const records:OntSheetRecord[]=[];
@@ -56,8 +61,15 @@ export class OntSheetSyncService{
    const [lock]=await tx.query("SELECT pg_try_advisory_xact_lock(hashtextextended('ont-sheet-sync',0)) locked");
    if(!lock.locked)return {status:'already_running'};
    await tx.query("INSERT INTO ont_sheet_sync_state(id,created_by,sync_status,last_attempt_at,latest_error) VALUES(1,$1,'running',now(),NULL) ON CONFLICT(id) DO UPDATE SET created_by=COALESCE(ont_sheet_sync_state.created_by,EXCLUDED.created_by),sync_status='running',last_attempt_at=now(),latest_error=NULL",[actor.userId]);
+   const metadata=await this.google.request(`sheets.googleapis.com/v4/spreadsheets/${ONT_SPREADSHEET_ID}?fields=sheets.properties`);
+   const sheets:Array<{properties:{title:string;gridProperties:{rowCount:number}}}>=metadata.sheets??[];
    const query=new URLSearchParams({valueRenderOption:'FORMATTED_VALUE',majorDimension:'ROWS'});
-   for(const source of ontSources)query.append('ranges',`'${source.sheet.replace(/'/g,"''")}'!${source.range}`);
+   for(const source of ontSources){
+    const sheet=sheets.find(item=>item.properties.title===source.sheet)??sheets.find(item=>item.properties.title.trim().toLowerCase()===source.sheet.trim().toLowerCase());
+    if(!sheet)throw new Error(`ONT source tab "${source.sheet}" was not found in the fixed inventory workbook`);
+    const range=fitRange(source.range,sheet.properties.gridProperties.rowCount);
+    query.append('ranges',`'${sheet.properties.title.replace(/'/g,"''")}'!${range}`);
+   }
    const response=await this.google.request(`sheets.googleapis.com/v4/spreadsheets/${ONT_SPREADSHEET_ID}/values:batchGet?${query}`);
    const records=parseOntSourceRanges(response.valueRanges??[]);
    await tx.query('CREATE TEMP TABLE ont_sheet_stage(source_sheet text NOT NULL,source_row integer NOT NULL,data jsonb NOT NULL,original_data jsonb NOT NULL) ON COMMIT DROP');

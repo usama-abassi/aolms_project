@@ -11,5 +11,6 @@ describe('Google service account access',()=>{
  it('rejects differently named or missing tabs',async()=>{mockGoogle(200,{sheets:[{properties:{title:'october',sheetId:12}}]});await expect(new GoogleSheetsClient().validate('spreadsheet','October')).rejects.toThrow('exact tab name');});
  it('reports sharing permission errors',async()=>{mockGoogle(403,{});await expect(new GoogleSheetsClient().validate('spreadsheet','October')).rejects.toThrow('share the spreadsheet');});
  it('reports deleted or inaccessible spreadsheets',async()=>{mockGoogle(404,{});await expect(new GoogleSheetsClient().validate('spreadsheet','October')).rejects.toThrow('deleted');});
+ it('includes Google request details for invalid ranges',async()=>{mockGoogle(400,{error:{message:'Unable to parse range'}});await expect(new GoogleSheetsClient().validate('spreadsheet','October')).rejects.toThrow('Unable to parse range');});
  it('requires server-side credentials',async()=>{vi.stubEnv('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY','');await expect(new GoogleSheetsClient().validate('spreadsheet','October')).rejects.toThrow('not configured');});
 });
