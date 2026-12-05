@@ -2,29 +2,40 @@ import 'server-only';
 import {db} from '@/lib/db';
 import {calculateResponse,norm,responseFields} from '../service-delivery/model';
 import {GoogleSheetsClient} from './google-client';
-import {BadRequestException} from '@/lib/http';
 
 export const responseSpreadsheetId='1lSqnRm2Z0vfWPWReITkfdXMq5Lg7K_EDuWiC2RJ8ofU';
 export const responseTab='Form Responses 1';
 
-const fieldColumns=responseFields.map(({key,label})=>({
- key,label,index:[...key].reduce((index,letter)=>index*26+letter.charCodeAt(0)-64,0)-1,
-}));
+const headerKey=(value:unknown)=>norm(value).replace(/\s+/g,' ');
+const headerAliases:Record<string,string>={email:'email address','order no':'order number','order no.':'order number','order #':'order number','submission timestamp':'timestamp'};
 
 export function readDeliveryResponses(values:unknown[][],timeZone:string){
- const header=values[0]??[];
- if(fieldColumns.some(({label,index})=>norm(header[index])!==norm(label)))throw new BadRequestException('Service Delivery response headers have changed');
+ const positions=new Map<string,number[]>();
+ (values[0]??[]).forEach((value,index)=>{
+  const label=headerKey(value),key=headerAliases[label]??label;
+  const indexes=positions.get(key)??[];
+  indexes.push(index);
+  positions.set(key,indexes);
+ });
+ const fieldsByColumn=responseFields.flatMap(({key,label})=>{
+  const index=positions.get(headerKey(label))?.shift();
+  return index===undefined?[]:[[key,index] as const];
+ });
+ const columns=new Map(fieldsByColumn);
+ const timestampColumn=columns.get('A'),emailColumn=columns.get('B'),orderColumn=columns.get('D');
+ if(timestampColumn===undefined||emailColumn===undefined||orderColumn===undefined)return [];
+ const clock=new Intl.DateTimeFormat('en',{timeZone,timeZoneName:'longOffset'});
  const latest=new Map<string,{timestamp:string;month:string;order:string;email:string;fields:Record<string,string>}>();
  for(const row of values.slice(1)){
-  const serial=row[0],order=String(row[3]??'').trim(),email=norm(row[1]);
+  const serial=row[timestampColumn],order=String(row[orderColumn]??'').trim(),email=norm(row[emailColumn]);
   if(typeof serial!=='number'||!Number.isFinite(serial)||serial<25569||serial>2958465||!order||!email)continue;
   const local=new Date(Math.round((serial-25569)*86400000));
-  const offset=new Intl.DateTimeFormat('en',{timeZone,timeZoneName:'longOffset'}).formatToParts(local).find(part=>part.type==='timeZoneName')?.value.replace('GMT','')||'+00:00';
+  const offset=clock.formatToParts(local).find(part=>part.type==='timeZoneName')?.value.replace('GMT','')||'+00:00';
   const timestamp=new Date(local.toISOString().slice(0,-1)+offset).toISOString();
   const month=local.toISOString().slice(0,7);
   const key=JSON.stringify([order,email,month]);
   if((latest.get(key)?.timestamp??'')>timestamp)continue;
-  const fields=calculateResponse(Object.fromEntries(fieldColumns.map(({key,index})=>[key,String(row[index]??'')])));
+  const fields=calculateResponse(Object.fromEntries(fieldsByColumn.map(([key,index])=>[key,String(row[index]??'')])));
   fields.A=timestamp;
   latest.set(key,{timestamp,month,order,email,fields});
  }
@@ -40,7 +51,7 @@ export async function syncDeliveryResponses(){
    const google=new GoogleSheetsClient();
    const base=`sheets.googleapis.com/v4/spreadsheets/${responseSpreadsheetId}`;
    const metadata=await google.request(base+'?fields=properties(timeZone)');
-   const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'!A:BV`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
+   const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
    const responses=readDeliveryResponses(data.values??[],metadata.properties.timeZone);
    let imported=0;
    for(let start=0;start<responses.length;start+=200){
