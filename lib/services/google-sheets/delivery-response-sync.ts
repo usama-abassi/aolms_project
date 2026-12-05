@@ -1,0 +1,60 @@
+import 'server-only';
+import {db} from '@/lib/db';
+import {calculateResponse,norm,responseFields} from '../service-delivery/model';
+import {GoogleSheetsClient} from './google-client';
+import {BadRequestException} from '@/lib/http';
+
+export const responseSpreadsheetId='1lSqnRm2Z0vfWPWReITkfdXMq5Lg7K_EDuWiC2RJ8ofU';
+export const responseTab='Form Responses 1';
+
+const fieldColumns=responseFields.map(({key,label})=>({
+ key,label,index:[...key].reduce((index,letter)=>index*26+letter.charCodeAt(0)-64,0)-1,
+}));
+
+export function readDeliveryResponses(values:unknown[][],timeZone:string){
+ const header=values[0]??[];
+ if(fieldColumns.some(({label,index})=>norm(header[index])!==norm(label)))throw new BadRequestException('Service Delivery response headers have changed');
+ const latest=new Map<string,{timestamp:string;month:string;order:string;email:string;fields:Record<string,string>}>();
+ for(const row of values.slice(1)){
+  const serial=row[0],order=String(row[3]??'').trim(),email=norm(row[1]);
+  if(typeof serial!=='number'||!Number.isFinite(serial)||serial<25569||serial>2958465||!order||!email)continue;
+  const local=new Date(Math.round((serial-25569)*86400000));
+  const offset=new Intl.DateTimeFormat('en',{timeZone,timeZoneName:'longOffset'}).formatToParts(local).find(part=>part.type==='timeZoneName')?.value.replace('GMT','')||'+00:00';
+  const timestamp=new Date(local.toISOString().slice(0,-1)+offset).toISOString();
+  const month=local.toISOString().slice(0,7);
+  const key=JSON.stringify([order,email,month]);
+  if((latest.get(key)?.timestamp??'')>timestamp)continue;
+  const fields=calculateResponse(Object.fromEntries(fieldColumns.map(({key,index})=>[key,String(row[index]??'')])));
+  fields.A=timestamp;
+  latest.set(key,{timestamp,month,order,email,fields});
+ }
+ return [...latest.values()];
+}
+
+export async function syncDeliveryResponses(){
+ const google=new GoogleSheetsClient();
+ const base=`sheets.googleapis.com/v4/spreadsheets/${responseSpreadsheetId}`;
+ const metadata=await google.request(base+'?fields=properties(timeZone)');
+ const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'!A:BV`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
+ const responses=readDeliveryResponses(data.values??[],metadata.properties.timeZone);
+ return db.transaction(async tx=>{
+  const [lock]=await tx.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['service-delivery-technician-responses']);
+  if(!lock.locked)return;
+  for(let start=0;start<responses.length;start+=200){
+   await tx.query(`WITH incoming AS (
+     SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,month text,"order" text,email text,fields jsonb)
+    ), candidates AS (
+     SELECT t.id ticket_id,p.id technician_id,r."timestamp",r.fields,
+      count(*) OVER (PARTITION BY r."order",r.email,r.month) AS matches
+     FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
+     JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
+     JOIN profiles p ON lower(trim(p.email))=r.email AND p.role='technician'
+     WHERE t.work_date >= (r.month||'-01')::date AND t.work_date < (r.month||'-01')::date+interval '1 month'
+    )
+    INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
+    SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
+    FROM candidates WHERE matches=1
+    ON CONFLICT(ticket_id,technician_id) DO NOTHING`,[JSON.stringify(responses.slice(start,start+200))]);
+  }
+ });
+}
