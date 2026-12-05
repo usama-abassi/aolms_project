@@ -32,29 +32,46 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string){
 }
 
 export async function syncDeliveryResponses(){
- const google=new GoogleSheetsClient();
- const base=`sheets.googleapis.com/v4/spreadsheets/${responseSpreadsheetId}`;
- const metadata=await google.request(base+'?fields=properties(timeZone)');
- const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'!A:BV`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
- const responses=readDeliveryResponses(data.values??[],metadata.properties.timeZone);
  return db.transaction(async tx=>{
   const [lock]=await tx.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['service-delivery-technician-responses']);
-  if(!lock.locked)return;
-  for(let start=0;start<responses.length;start+=200){
-   await tx.query(`WITH incoming AS (
-     SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,month text,"order" text,email text,fields jsonb)
-    ), candidates AS (
-     SELECT t.id ticket_id,p.id technician_id,r."timestamp",r.fields,
-      count(*) OVER (PARTITION BY r."order",r.email,r.month) AS matches
-     FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
-     JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
-     JOIN profiles p ON lower(trim(p.email))=r.email AND p.role='technician'
-     WHERE t.work_date >= (r.month||'-01')::date AND t.work_date < (r.month||'-01')::date+interval '1 month'
-    )
-    INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
-    SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
-    FROM candidates WHERE matches=1
-    ON CONFLICT(ticket_id,technician_id) DO NOTHING`,[JSON.stringify(responses.slice(start,start+200))]);
+  if(!lock.locked)return {status:'already_running'};
+  await db.query("UPDATE delivery_response_sync_state SET sync_status='running',last_attempt_at=now(),latest_error=NULL WHERE id=1");
+  try{
+   const google=new GoogleSheetsClient();
+   const base=`sheets.googleapis.com/v4/spreadsheets/${responseSpreadsheetId}`;
+   const metadata=await google.request(base+'?fields=properties(timeZone)');
+   const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'!A:BV`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
+   const responses=readDeliveryResponses(data.values??[],metadata.properties.timeZone);
+   let imported=0;
+   for(let start=0;start<responses.length;start+=200){
+    const inserted=await tx.query(`WITH incoming AS (
+      SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,month text,"order" text,email text,fields jsonb)
+     ), candidates AS (
+      SELECT t.id ticket_id,p.id technician_id,r."timestamp",r.fields,
+       count(*) OVER (PARTITION BY r."order",r.email,r.month) AS matches
+      FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
+      JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
+      JOIN profiles p ON lower(trim(p.email))=r.email AND p.role='technician'
+      WHERE t.work_date >= (r.month||'-01')::date AND t.work_date < (r.month||'-01')::date+interval '1 month'
+     )
+     INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
+     SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
+     FROM candidates WHERE matches=1
+     ON CONFLICT(ticket_id,technician_id) DO NOTHING RETURNING id`,[JSON.stringify(responses.slice(start,start+200))]);
+    imported+=inserted.length;
+   }
+   await tx.query("UPDATE delivery_response_sync_state SET sync_status='success',last_success_at=now(),imported=$1 WHERE id=1",[imported]);
+   return {status:'success',imported};
+  }catch(error){
+   await db.query("UPDATE delivery_response_sync_state SET sync_status='error',latest_error=$1 WHERE id=1",[error instanceof Error?error.message:'Synchronization failed']);
+   throw error;
   }
  });
+}
+
+export async function deliveryResponseSyncStatus(){
+ const [status]=await db.query(`SELECT CASE WHEN sync_status='running' AND last_attempt_at < now()-interval '6 minutes'
+  THEN 'interrupted' ELSE sync_status END AS sync_status,last_attempt_at,last_success_at,latest_error,imported
+  FROM delivery_response_sync_state WHERE id=1`);
+ return status;
 }
