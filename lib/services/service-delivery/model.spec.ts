@@ -137,3 +137,28 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(XLSX.read(deliveryFile([other],{month:'2027-02',rows:[]})).SheetNames[1]).toBe('Dashboard 2027');
  expect(deliveryReportName('2027-02')).toBe('Delivery Material Consumption Report (White Pearls) February 2027.xlsx');
 });
+
+it('looks up each distinct FTTR extender and exports its own PO and fixed charges',async()=>{
+ const {cpeDatabaseFile}=await import('./cpe-export');
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New',fttr_type:'F50',ap3_sn:'EDGE2'}}};
+ const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BC:'EDGE1',BD:'edge1'}};
+ const inventory=[{serial_number:'ABC',po_number:'4910005611',model:'FTTRF50'},
+  {serial_number:'EDGE1',po_number:'4910005571',model:'AP'},{serial_number:'EDGE2',po_number:'4910005548',model:'AP'}];
+ const audit=auditOrder(order,[response],inventory);
+ expect(audit.ready).toBe(true);
+ expect(deliveryRow(audit).slice(61,66)).toEqual([2,'EDGE1','EDGE2','','']);
+ const book=XLSX.read(cpeDatabaseFile([audit],'2026-11'));
+ expect(book.Sheets['2026 Delivery Assurance'].U3.v).toBe(27.33);
+ expect(book.Sheets.FTTR.K3.v).toBe('Primary');
+ expect(book.Sheets.FTTR.M3.v).toBe('4910005611');
+ expect(book.Sheets.FTTR.S3.v).toBe(15);
+ expect(book.Sheets.FTTR.T3.v).toBe(62.742);
+ expect(book.Sheets.FTTR.M4.v).toBe('4910005571');
+ expect(book.Sheets.FTTR.M5.v).toBe('4910005548');
+ expect(book.Sheets.FTTR.L4.v).toBe(1);
+ expect(book.Sheets.FTTR.S4.v).toBe(5);
+ expect(book.Sheets.FTTR.T4.v).toBe(29.75);
+ const unresolved=auditOrder(order,[response],inventory.slice(0,2));
+ expect(unresolved.ready).toBe(false);
+ expect(unresolved.mappingIssues).toContain('FTTR extender EDGE2: Serial not found');
+});
