@@ -48,12 +48,16 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
    const selected=new Set(rows.map(r=>r.id)),valid=fresh.filter(r=>selected.has(r.id)&&r.ready);
    if(!valid.length)throw new Error('No records in this selection are ready for export. Resolve the listed issues first.');
    const exportMonths=recordMonths(valid.map(r=>r.order.work_date));
-   const [{deliveryFile},stock]=await Promise.all([
+   const [{deliveryFile,deliveryReportName},stock]=await Promise.all([
     import('@/lib/services/service-delivery/export'),
     Promise.all(exportMonths.map(async month=>({month,rows:(await api<{rows:DeliveryStockRow[]}>(`/material-inventory/${projectId}?month=${month}`)).rows}))),
    ]);
-   const bytes=deliveryFile(valid,stock),url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-   const link=document.createElement('a');link.href=url;link.download='Service Delivery.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   for(const month of stock){
+    const bytes=deliveryFile(valid,month);
+    const url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const link=document.createElement('a');link.href=url;link.download=deliveryReportName(month.month);link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+   }
    await query.refetch();
   }catch(e){setError((e as Error).message);}finally{setExporting(false);}
  }

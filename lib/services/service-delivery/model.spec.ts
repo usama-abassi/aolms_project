@@ -1,8 +1,8 @@
 import {describe,it,expect} from 'vitest';
 import * as XLSX from 'xlsx';
 import {auditOrder,compare,controllerFields,responseFields,deliveryTemplate,deliveryRow,orderValues} from './model';
-import {deliveryWorkbook,deliveryFile} from './export';
-const ticket={id:'order-1',ticket_number:'00123',technician_id:'tech-1',technician_name:'Team',status:'Resolved',spreadsheet_fields:{delivery:{actioned:'Delivered',order_type:'External',connection_type:'Home Connect',nce_sn:'ABC'}}};
+import {deliveryFile,deliveryReportName} from './export';
+const ticket={work_date:'2026-11-01',id:'order-1',ticket_number:'00123',technician_id:'tech-1',technician_name:'Team',status:'Resolved',spreadsheet_fields:{delivery:{actioned:'Delivered',order_type:'External',connection_type:'Home Connect',nce_sn:'ABC'}}};
 const submission={id:'response-1',technician_id:'tech-1',status:'submitted',submitted_at:'2026-10-01T10:00:00Z',response_order_type:'External',response_connection_type:'Home Connect',delivery_fields:{E:'External',G:'Home Connect',BN:'Customer Existing ONT',S:'2',AA:'3',AR:'4',BA:'5'}};
 describe('reference structure',()=>{
  it('preserves all controller columns and duplicate Remarks headings',()=>{expect(controllerFields).toHaveLength(44);expect(controllerFields[1].label).toBe('Team');expect(controllerFields[21].label).toBe('Actioned');expect(controllerFields[37].label).toBe('Nce SN');expect(controllerFields.filter(f=>f.label==='Remarks')).toHaveLength(3);expect(new Set(controllerFields.map(f=>f.key)).size).toBe(44);});
@@ -48,8 +48,6 @@ describe('ONT lookup and reproducible output',()=>{
   expect(a.ready).toBe(true);
   expect(deliveryRow(a).slice(61,66)).toEqual([2,'SERIAL123','008765','-','0']);
  });
- it('preserves template styles in the final file without importing customer records',()=>{const bytes=deliveryFile([auditOrder(ticket,[submission],[])]);const book=XLSX.read(bytes,{cellStyles:true});expect(book.SheetNames).toEqual(['Delivery']);expect(book.Sheets.Delivery['!ref']).toBe('A1:BW5');expect(book.Sheets.Delivery.A5.z).toBe('d-mmm');const zip=XLSX.CFB.read(bytes,{type:'buffer'});for(const path of ['xl/worksheets/sheet1.xml','xl/styles.xml','xl/theme/theme1.xml'])expect(zip.FullPaths.filter(name=>name==='Root Entry/'+path)).toHaveLength(1);const index=zip.FullPaths.indexOf('Root Entry/xl/styles.xml');expect(new TextDecoder().decode(zip.FileIndex[index].content as Uint8Array)).toContain('<fonts');});
- it('exports only ready records with exact four header rows and text order identifiers',()=>{const ready=auditOrder(ticket,[submission],[]),pending=auditOrder({...ticket,id:'pending'},[],[]);const book=deliveryWorkbook([ready,pending]);const bytes=XLSX.write(book,{type:'buffer',bookType:'xlsx'});const sheet=XLSX.read(bytes).Sheets.Delivery;expect(sheet['!ref']).toBe('A1:BW5');expect(sheet.AE4.v).toBe(deliveryTemplate.headers[3][30]);expect(sheet.C5.v).toBe('00123');expect(sheet.D5.v).toBe('External');expect(sheet['!merges']).toEqual(deliveryTemplate.merges);});
 });
 
 it.each([
@@ -118,11 +116,24 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
  expect(row[59]).toBe('SERIAL123');
 });
 
-it('includes monthly ledger balances as a separate Excel dashboard',()=>{
+it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{
  const order=auditOrder(ticket,[submission],[]);
- const bytes=deliveryFile([order],[{month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7}]}]);
- const book=XLSX.read(bytes);
- expect(book.SheetNames).toEqual(['Delivery','Stock Dashboard']);
- expect(XLSX.utils.sheet_to_json(book.Sheets['Stock Dashboard'],{header:1})[1]).toEqual(['2026-11','10000527','F30','piece',20,2,14,1,7]);
- expect(book.Sheets.Delivery.C5.v).toBe('00123');
+ const other=auditOrder({...ticket,work_date:'2027-02-01'},[submission],[]);
+ const pending=auditOrder(ticket,[],[]);
+ const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7}]};
+ const bytes=deliveryFile([order,other,pending],stock);
+ const book=XLSX.read(bytes,{cellStyles:true});
+ expect(book.SheetNames).toEqual(['Material sheet','Dashboard 2026','Delivery','Validation','Assurance']);
+ const material=book.Sheets['Material sheet'];
+ expect(material.AE4.v).toBe('ONT Reservation Number');
+ expect(material.BX4.v).toBe('Notes');
+ expect(material.C5.v).toBe('00123');
+ expect(material.C6).toBeUndefined();
+ expect(material.A5.z).toMatch(/d.*mmm/i);
+ expect(book.Sheets['Dashboard 2026'].AW5.v).toBe(20);
+ expect(book.Sheets['Dashboard 2026'].AW7.v).toBe(2);
+ expect(book.Sheets['Dashboard 2026'].AW8.v).toBe(1);
+ expect(book.Sheets['Dashboard 2026'].B6.f).toContain("'Material sheet'!F:F");
+ expect(XLSX.read(deliveryFile([other],{month:'2027-02',rows:[]})).SheetNames[1]).toBe('Dashboard 2027');
+ expect(deliveryReportName('2027-02')).toBe('Delivery Material Consumption Report (White Pearls) February 2027.xlsx');
 });
