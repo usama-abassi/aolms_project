@@ -19,14 +19,15 @@ export function responseValues(s:any,t:any):Values {
 }
 export function compare(a:unknown,b:unknown,submitted:boolean){return !submitted?'Pending Submission':norm(a)&&norm(a)===norm(b)?'Correct':'Issue';}
 export function fttrExtenderSerials(order:Values,response:Values){
- const serials=['BC','BD','BH','BI'].map((key,index)=>{
+ return ['BC','BD','BH','BI'].flatMap((key,index)=>{
   const submitted=norm(response[key]);
   const controller=norm(order[`ap${index+1}_sn`]);
   const masked=/^([a-z0-9]+)[.…\s]+$/.exec(submitted);
-  if(masked&&/^[a-z0-9]{10,}$/.test(controller)&&controller.startsWith(masked[1]))return controller;
-  return ['', '-', '0', 'n/a', 'na', 'none'].includes(submitted)?controller:submitted;
+  const empty=['','-','0','n/a','na','none'];
+  const useController=empty.includes(submitted)||submitted==='1'||masked&&/^[a-z0-9]{10,}$/.test(controller)&&controller.startsWith(masked[1]);
+  const serial=useController?controller:submitted;
+  return empty.includes(serial)||serial===norm(order.nce_sn)?[]:[{serial,slot:index+1}];
  });
- return [...new Set(serials.filter(serial=>!['','-','0','n/a','na','none',norm(order.nce_sn)].includes(serial)))];
 }
 function orderTypeFamily(value:unknown){
  const label=norm(value);
@@ -68,18 +69,22 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   itemCode==='10000471'?{code:itemCode,description:'Wi-Fi 6 ONT',quantity:1}:
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
- const extenders=resolvedOrderType==='New with FTTR'&&s?fttrExtenderSerials(o,r).flatMap(serial=>{
+ const seenExtenders=new Set<string>();
+ const extenders=resolvedOrderType==='New with FTTR'&&s?fttrExtenderSerials(o,r).flatMap(({serial,slot})=>{
+  const label=`FTTR AP-${slot} (entered: ${serial.toUpperCase()})`;
   if(!/^[a-z0-9]{10,}$/.test(serial)){
-   mappingIssues.push(`FTTR extender ${serial.toUpperCase()}: Full serial required`);
+   mappingIssues.push(`${label}: Full serial required`);
    return [];
   }
   const devices=lookup(serial);
   const po=String(devices[0]?.po_number??'').trim();
   if(devices.length!==1||!po){
-   mappingIssues.push(`FTTR extender ${serial.toUpperCase()}: ${devices.length>1?'Ambiguous serial':devices.length?'Missing PO Number':'Serial not found'}`);
+   mappingIssues.push(`${label}: ${devices.length>1?'Ambiguous serial':devices.length?'Missing PO Number':'Serial not found'}`);
    return [];
   }
-  return [{serial:serial.toUpperCase(),poNumber:po}];
+  if(seenExtenders.has(serial))return [];
+  seenExtenders.add(serial);
+  return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
  return {id:t.id,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};

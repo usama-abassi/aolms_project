@@ -141,7 +141,7 @@ it('exports the five customer tabs with monthly inventory and only that month’
 it('looks up each distinct FTTR extender and exports its own PO and fixed charges',async()=>{
  const {cpeDatabaseFile}=await import('./cpe-export');
  const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New',fttr_type:'F50',ap1_sn:'48575443FBBB68B6',ap3_sn:'485754434B1C32BA'}}};
- const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BC:'4857544...................',BD:'48575443fbbb68b6'}};
+ const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BC:'4857544...................',BD:'48575443fbbb68b6',BI:'1'}};
  const inventory=[{serial_number:'ABC',po_number:'4910005611',model:'FTTRF50'},
   {serial_number:'48575443FBBB68B6',po_number:'4910005571',model:'AP'},{serial_number:'485754434B1C32BA',po_number:'4910005548',model:'AP'}];
  const audit=auditOrder(order,[response],inventory);
@@ -160,5 +160,5 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  expect(book.Sheets.FTTR.T4.v).toBe(29.75);
  const unresolved=auditOrder(order,[response],inventory.slice(0,2));
  expect(unresolved.ready).toBe(false);
- expect(unresolved.mappingIssues).toContain('FTTR extender 485754434B1C32BA: Serial not found');
+ expect(unresolved.mappingIssues).toContain('FTTR AP-3 (entered: 485754434B1C32BA): Serial not found');
 });
