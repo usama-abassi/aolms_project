@@ -21,7 +21,10 @@ export function compare(a:unknown,b:unknown,submitted:boolean){return !submitted
 export function fttrExtenderSerials(order:Values,response:Values){
  const serials=['BC','BD','BH','BI'].map((key,index)=>{
   const submitted=norm(response[key]);
-  return ['', '-', '0', 'n/a', 'na', 'none'].includes(submitted)?norm(order[`ap${index+1}_sn`]):submitted;
+  const controller=norm(order[`ap${index+1}_sn`]);
+  const masked=/^([a-z0-9]+)[.…\s]+$/.exec(submitted);
+  if(masked&&/^[a-z0-9]{10,}$/.test(controller)&&controller.startsWith(masked[1]))return controller;
+  return ['', '-', '0', 'n/a', 'na', 'none'].includes(submitted)?controller:submitted;
  });
  return [...new Set(serials.filter(serial=>!['','-','0','n/a','na','none',norm(order.nce_sn)].includes(serial)))];
 }
@@ -66,6 +69,10 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
  const extenders=resolvedOrderType==='New with FTTR'&&s?fttrExtenderSerials(o,r).flatMap(serial=>{
+  if(!/^[a-z0-9]{10,}$/.test(serial)){
+   mappingIssues.push(`FTTR extender ${serial.toUpperCase()}: Full serial required`);
+   return [];
+  }
   const devices=lookup(serial);
   const po=String(devices[0]?.po_number??'').trim();
   if(devices.length!==1||!po){

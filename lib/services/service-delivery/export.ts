@@ -31,7 +31,7 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
   const cells=row.map((value,column)=>{
    const letter=XLSX.utils.encode_col(column),address=letter+number;
    const style=styles[letter]===undefined?'':` s="${styles[letter]}"`;
-   if(value===''||(typeof value==='number'&&!Number.isFinite(value)))return `<c r="${address}"${style}/>`;
+   if(value==null||value===''||(typeof value==='number'&&!Number.isFinite(value)))return `<c r="${address}"${style}/>`;
    if(typeof value==='number')return `<c r="${address}"${style}><v>${value}</v></c>`;
    return `<c r="${address}"${style} t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
   });
@@ -56,5 +56,5 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
    const amount=items.reduce((total,item)=>total+item[field],0);
    return items.length?`<c${attributes}><v>${amount}</v></c>`:cell;
   }));
- return new Uint8Array(XLSX.CFB.write(archive,{type:'buffer',fileType:'zip',compression:true}));
+ return new Uint8Array(XLSX.CFB.write(archive,{type:'array',fileType:'zip',compression:true}));
 }

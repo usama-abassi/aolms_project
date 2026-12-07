@@ -140,13 +140,13 @@ it('exports the five customer tabs with monthly inventory and only that month’
 
 it('looks up each distinct FTTR extender and exports its own PO and fixed charges',async()=>{
  const {cpeDatabaseFile}=await import('./cpe-export');
- const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New',fttr_type:'F50',ap3_sn:'EDGE2'}}};
- const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BC:'EDGE1',BD:'edge1'}};
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New',fttr_type:'F50',ap1_sn:'48575443FBBB68B6',ap3_sn:'485754434B1C32BA'}}};
+ const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BC:'4857544...................',BD:'48575443fbbb68b6'}};
  const inventory=[{serial_number:'ABC',po_number:'4910005611',model:'FTTRF50'},
-  {serial_number:'EDGE1',po_number:'4910005571',model:'AP'},{serial_number:'EDGE2',po_number:'4910005548',model:'AP'}];
+  {serial_number:'48575443FBBB68B6',po_number:'4910005571',model:'AP'},{serial_number:'485754434B1C32BA',po_number:'4910005548',model:'AP'}];
  const audit=auditOrder(order,[response],inventory);
  expect(audit.ready).toBe(true);
- expect(deliveryRow(audit).slice(61,66)).toEqual([2,'EDGE1','EDGE2','','']);
+ expect(deliveryRow(audit).slice(61,66)).toEqual([2,'48575443FBBB68B6','485754434B1C32BA','','']);
  const book=XLSX.read(cpeDatabaseFile([audit],'2026-11'));
  expect(book.Sheets['2026 Delivery Assurance'].U3.v).toBe(27.33);
  expect(book.Sheets.FTTR.K3.v).toBe('Primary');
@@ -160,5 +160,5 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  expect(book.Sheets.FTTR.T4.v).toBe(29.75);
  const unresolved=auditOrder(order,[response],inventory.slice(0,2));
  expect(unresolved.ready).toBe(false);
- expect(unresolved.mappingIssues).toContain('FTTR extender EDGE2: Serial not found');
+ expect(unresolved.mappingIssues).toContain('FTTR extender 485754434B1C32BA: Serial not found');
 });
