@@ -9,9 +9,8 @@ import type {DeliveryStockRow} from '@/lib/services/service-delivery/export';
 import {deliveryRow,deliveryTemplate,type AuditOrder} from '@/lib/services/service-delivery/model';
 import {Button} from '../../../components/Button';
 import {Modal} from '../../../components/Modal';
-const exportReasons=(row:AuditOrder)=>row.submitted?[...new Set([...row.issues,...row.mappingIssues])]:['Pending Submission'];
+const exportReasons=(row:AuditOrder)=>row.submitted?[...new Set([...row.issues,...row.mappingIssues])]: [];
 const reasonLabel=(reason:string)=>({
- 'Pending Submission':'Not submitted (includes drafts)',
  'ONT Lookup Issue: Serial not found':'ONT serial not found in inventory',
  'ONT Lookup Issue: Ambiguous serial':'Multiple matches for the ONT serial',
  'ONT Lookup Issue: Missing Nce SN':'Missing NCE serial number',
@@ -30,7 +29,6 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
  const monthFilter=<RecordMonthSelect months={months} value={month} onChange={value=>{setSelectedMonth(value);setBlocker('');setFrom('');setTo('');setPage(0);}}/>;
  const scope=monthRows.filter(r=>(!from||r.order.work_date.slice(0,10)>=from)&&(!to||r.order.work_date.slice(0,10)<=to)&&[r.order.ticket_number,r.technician,...Object.values(r.order)].some(v=>v.toLowerCase().includes(search.toLowerCase())));
  const candidates=scope.filter(r=>(filter==='all'||(filter==='submitted'?r.submitted:!r.submitted)));
- const pendingCount=candidates.filter(r=>!r.submitted).length;
  const submittedBlocked=candidates.filter(r=>r.submitted&&!r.ready).length;
  const readyCount=candidates.filter(r=>r.ready).length;
  const counts=new Map<string,number>();
@@ -71,7 +69,7 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
  <div className="flex flex-wrap gap-3">{[['all','Total Orders',scope.length],['submitted','Submitted',scope.filter(r=>r.submitted).length],['pending','Not Submitted',scope.filter(r=>!r.submitted).length]].map(([key,label,count])=><button key={key} aria-pressed={filter===key} onClick={()=>{setFilter(String(key));setPage(0);}} className={`rounded border p-4 ${filter===key?'bg-primary-600 text-white':''}`}><span className="block">{label}</span><strong className="text-2xl">{count}</strong></button>)}</div>
  <div className="flex gap-3"><Button variant="outline" onClick={()=>setPreview(!preview)}>{preview?'Back to Audit':'Delivery preview'}</Button><Button onClick={()=>void download('material')} isLoading={exporting==='material'} disabled={!!exporting||!rows.some(r=>r.ready)}>Export ready records ({rows.filter(r=>r.ready).length})</Button><Button variant="outline" onClick={()=>void download('cpe')} isLoading={exporting==='cpe'} disabled={!!exporting||!rows.some(r=>r.ready)}>Export CPE Database</Button></div>{!query.isPending&&!query.error&&<section aria-label="Export Issues" className="space-y-3 rounded-lg border border-neutral-200 p-4 dark:border-neutral-700">
  <h3 className="font-semibold">Export Issues</h3>
- <p className="text-sm"><strong>{readyCount} ready</strong> · {pendingCount} not submitted · {submittedBlocked} submitted with blockers</p>
+ <p className="text-sm"><strong>{readyCount} ready</strong> · {submittedBlocked} submitted with blockers</p>
  {!!reasons.length&&<>
   <p className="text-sm text-neutral-600 dark:text-neutral-400">Select a reason to see affected orders. An order can appear under more than one reason.</p>
   <div className="flex flex-wrap gap-2">
