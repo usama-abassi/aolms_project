@@ -123,6 +123,10 @@ it('exports the five customer tabs with monthly inventory and only that month’
  const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7}]};
  const bytes=deliveryFile([order,other,pending],stock);
  const book=XLSX.read(bytes,{cellStyles:true});
+ const archive=XLSX.CFB.read(bytes,{type:'array'});
+ const dashboardPart=archive.FileIndex[archive.FullPaths.indexOf('Root Entry/xl/worksheets/sheet2.xml')];
+ const dashboardXml=new TextDecoder().decode(dashboardPart.content as Uint8Array);
+ expect(dashboardXml).not.toMatch(/(?:\/>|<\/c>)\s*<\/c>/);
  expect(book.SheetNames).toEqual(['Material sheet','Dashboard 2026','Delivery','Validation','Assurance']);
  const material=book.Sheets['Material sheet'];
  expect(material.AE4.v).toBe('ONT Reservation Number');

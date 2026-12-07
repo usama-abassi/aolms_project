@@ -47,7 +47,7 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
  updatePart('xl/worksheets/sheet2.xml',xml=>xml
   // The reference has a manually entered F30 total. Derive it from this export.
   .replace(/(<c r="AW6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BR5:BR${lastRow})</f><v>${values.reduce((total,row)=>total+(Number(row[69])||0),0)}</v>`)
-  .replace(/<c\b([^>]*?\br="([A-Z]+)([578])"[^>]*?)(?:\/>|>[^<]*<\/c>)/g,
+  .replace(/<c\b([^>]*?\br="([A-Z]+)([578])"[^>]*?)(?:\/>|>(?:(?!<c\b|<\/c>)[\s\S])*<\/c>)/g,
   (cell,attributes:string,column:string,row:string)=>{
    if(column==='A')return cell;
    const codes=String(dashboard[column+'2']?.v??'').match(/\b\d{7,8}\b/g)??[];
