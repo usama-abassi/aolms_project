@@ -24,13 +24,13 @@ describe('ONT lookup and reproducible output',()=>{
  const ont={serial_number:'ABC',po_number:'PO-123',item_code:'10000646'};
  it('uses an exact normalized serial and associated PO',()=>{const a=auditOrder(t,[s],[ont]);expect(a.ontStatus).toBe('Correct');expect(deliveryRow(a)[30]).toBe('PO-123');expect(a.material?.quantity).toBe(1);expect(a.mappingIssues).toEqual([]);expect(a.ready).toBe(true);expect(deliveryRow(a)[27]).toBe(1);expect(deliveryRow(a)[61]).toBe(0);});
  it.each([[[], 'Serial not found'],[[{...ont,serial_number:'ABCD'}],'Serial not found'],[[ont,{...ont,po_number:'OTHER'}],'Ambiguous serial'],[[{...ont,po_number:''}],'Missing PO Number']])('blocks failed ONT lookup %j',(inventory,status)=>{const a=auditOrder(t,[s],inventory as any[]);expect(a.ontStatus).toBe(status);expect(a.ready).toBe(false);expect(a.poNumber).toBe('');});
- it('groups Wi-Fi 6 and F50 ONTs in AB without changing the AP quantity',()=>{
+ it('groups Wi-Fi 6 and F50 ONTs in AB without counting technician-only AP entries',()=>{
   const ap={...s,delivery_fields:{...s.delivery_fields,BC:'2'}};
   for(const item_code of ['10000471','10000646']){
    const a=auditOrder(t,[ap],[{...ont,item_code}]);
    expect(a.material?.code).toBe(item_code);
    expect(deliveryRow(a)[27]).toBe(1);
-   expect(deliveryRow(a)[61]).toBe(1);
+   expect(deliveryRow(a)[61]).toBe(0);
   }
  });
  it('treats repeated X8 inventory rows with the same PO as one lookup',()=>{
@@ -43,10 +43,10 @@ describe('ONT lookup and reproducible output',()=>{
  it('does not increment materials or modify source records on repeated generation',()=>{const before=JSON.stringify([t,s,ont]);expect(deliveryRow(auditOrder(t,[s],[ont]))).toEqual(deliveryRow(auditOrder(t,[s],[ont])));expect(JSON.stringify([t,s,ont])).toBe(before);});
  it('sums invisible fiber by this response, not erroneous workbook row offsets',()=>{expect(deliveryRow(auditOrder(ticket,[submission],[]))[66]).toBe(14);});
  it('retains the customer-confirmed BP and BW formula mappings',()=>{const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BJ:'2',BK:'1',K:'3',W:'4'}}],[]);expect(a.ready).toBe(true);expect(deliveryRow(a)[67]).toBe(3);expect(deliveryRow(a)[74]).toBe(7);});
- it('counts entered AP serials and preserves them in the export',()=>{
+ it('ignores technician-only AP serials in the export',()=>{
   const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BC:'SERIAL123',BD:'008765',BH:'-',BI:'0'}}],[]);
   expect(a.ready).toBe(true);
-  expect(deliveryRow(a).slice(61,66)).toEqual([2,'SERIAL123','008765','-','0']);
+  expect(deliveryRow(a).slice(61,66)).toEqual([0,'','','','']);
  });
 });
 
@@ -146,7 +146,7 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
   {serial_number:'48575443FBBB68B6',po_number:'4910005571',model:'AP'},{serial_number:'485754434B1C32BA',po_number:'4910005548',model:'AP'}];
  const audit=auditOrder(order,[response],inventory);
  expect(audit.ready).toBe(true);
- expect(deliveryRow(audit).slice(61,66)).toEqual([2,'48575443FBBB68B6','485754434B1C32BA','','']);
+ expect(deliveryRow(audit).slice(61,66)).toEqual([2,'48575443FBBB68B6','','485754434B1C32BA','']);
  const book=XLSX.read(cpeDatabaseFile([audit],'2026-11'));
  expect(book.Sheets['2026 Delivery Assurance'].U3.v).toBe(27.33);
  expect(book.Sheets.FTTR.K3.v).toBe('Primary');
@@ -160,5 +160,5 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  expect(book.Sheets.FTTR.T4.v).toBe(29.75);
  const unresolved=auditOrder(order,[response],inventory.slice(0,2));
  expect(unresolved.ready).toBe(false);
- expect(unresolved.mappingIssues).toContain('FTTR AP-3 (entered: 485754434B1C32BA): Serial not found');
+ expect(unresolved.mappingIssues).toContain('FTTR AP-3 (WBS: 485754434B1C32BA): Serial not found');
 });

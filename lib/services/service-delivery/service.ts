@@ -102,7 +102,7 @@ export class ServiceDelivery {
    }
    const serials=[...new Set(records.flatMap(t=>{
     const order=orderValues(t);
-    const extenders=order.fttr_type.trim()?(responsesByTicket.get(t.id)??[]).flatMap(s=>fttrExtenderSerials(order,responseValues(s,t))):[];
+    const extenders=order.fttr_type.trim()?fttrExtenderSerials(order):[];
     return [norm(order.nce_sn),...extenders.map(device=>device.serial)].filter(Boolean);
    }))];
    const inventory=await tx.query(`WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active)
