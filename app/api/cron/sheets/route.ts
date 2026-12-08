@@ -3,6 +3,7 @@ import {db} from '@/lib/db';
 import {SheetSyncService} from '@/lib/services/google-sheets/sync-service';
 import {OntSheetSyncService} from '@/lib/services/google-sheets/ont-sheet-sync';
 import {syncDeliveryResponses} from '@/lib/services/google-sheets/delivery-response-sync';
+import {InventorySheetSync} from '@/lib/services/google-sheets/inventory-sheet-sync';
 export const runtime='nodejs';
 export const maxDuration=300;
 export async function GET(request:Request){
@@ -29,6 +30,14 @@ async function syncConfiguredSheets(){
   }catch(e){const message=e instanceof Error?e.message:'Synchronization failed';await db.query("UPDATE sheet_configurations SET sync_status='error',latest_error=$2,last_attempt_at=now() WHERE id=$1 AND sync_status<>'review_required'",[c.id,message]);}}
  }));
  try{await syncDeliveryResponses();}catch(error){console.error('Service Delivery technician response synchronization failed',error instanceof Error?error.message:error);}
+ const inventoryConfigs=await db.query(`SELECT c.id,c.created_by FROM inventory_sheet_configurations c
+  JOIN profiles p ON p.id=c.created_by WHERE p.is_active AND p.role IN ('admin','controller')
+  ORDER BY c.last_attempt_at NULLS FIRST,c.id`);
+ const inventorySync=new InventorySheetSync(db);
+ for(const c of inventoryConfigs){
+  try{await inventorySync.run(c.id,c.created_by);}
+  catch(error){console.error('Inventory sheet synchronization failed',error instanceof Error?error.message:error);}
+ }
  const [owner]=await db.query(`SELECT p.id user_id,p.role FROM ont_sheet_sync_state s LEFT JOIN google_oauth_connection g ON g.id=1 AND g.enabled JOIN profiles p ON p.id=COALESCE(s.created_by,g.connected_by) WHERE s.id=1 AND p.is_active AND p.role IN ('admin','controller')`);
  if(owner)try{await new OntSheetSyncService().run({userId:owner.user_id,role:owner.role});}catch(error){console.error('ONT Sheet synchronization failed',error instanceof Error?error.message:error);}
 }

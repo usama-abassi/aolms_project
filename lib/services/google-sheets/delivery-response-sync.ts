@@ -22,22 +22,20 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string){
   return index===undefined?[]:[[key,index] as const];
  });
  const columns=new Map(fieldsByColumn);
- const timestampColumn=columns.get('A'),emailColumn=columns.get('B'),orderColumn=columns.get('D');
- if(timestampColumn===undefined||emailColumn===undefined||orderColumn===undefined)return [];
+ const timestampColumn=columns.get('A'),orderColumn=columns.get('D');
+ if(timestampColumn===undefined||orderColumn===undefined)return [];
  const clock=new Intl.DateTimeFormat('en',{timeZone,timeZoneName:'longOffset'});
- const latest=new Map<string,{timestamp:string;month:string;order:string;email:string;fields:Record<string,string>}>();
+ const latest=new Map<string,{timestamp:string;order:string;fields:Record<string,string>}>();
  for(const row of values.slice(1)){
-  const serial=row[timestampColumn],order=String(row[orderColumn]??'').trim(),email=norm(row[emailColumn]);
-  if(typeof serial!=='number'||!Number.isFinite(serial)||serial<25569||serial>2958465||!order||!email)continue;
+  const serial=row[timestampColumn],order=String(row[orderColumn]??'').trim();
+  if(typeof serial!=='number'||!Number.isFinite(serial)||serial<25569||serial>2958465||!order)continue;
   const local=new Date(Math.round((serial-25569)*86400000));
   const offset=clock.formatToParts(local).find(part=>part.type==='timeZoneName')?.value.replace('GMT','')||'+00:00';
   const timestamp=new Date(local.toISOString().slice(0,-1)+offset).toISOString();
-  const month=local.toISOString().slice(0,7);
-  const key=JSON.stringify([order,email,month]);
-  if((latest.get(key)?.timestamp??'')>timestamp)continue;
+  if((latest.get(order)?.timestamp??'')>timestamp)continue;
   const fields=calculateResponse(Object.fromEntries(fieldsByColumn.map(([key,index])=>[key,String(row[index]??'')])));
   fields.A=timestamp;
-  latest.set(key,{timestamp,month,order,email,fields});
+  latest.set(order,{timestamp,order,fields});
  }
  return [...latest.values()];
 }
@@ -56,19 +54,21 @@ export async function syncDeliveryResponses(){
    let imported=0;
    for(let start=0;start<responses.length;start+=200){
     const inserted=await tx.query(`WITH incoming AS (
-      SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,month text,"order" text,email text,fields jsonb)
+      SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,"order" text,fields jsonb)
      ), candidates AS (
-      SELECT t.id ticket_id,p.id technician_id,r."timestamp",r.fields,
-       count(*) OVER (PARTITION BY r."order",r.email,r.month) AS matches
+      SELECT t.id ticket_id,r."timestamp",r.fields,count(*) OVER (PARTITION BY r."order") AS matches
       FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
       JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
-      JOIN profiles p ON lower(trim(p.email))=r.email AND p.role='technician'
-      WHERE t.work_date >= (r.month||'-01')::date AND t.work_date < (r.month||'-01')::date+interval '1 month'
      )
-     INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
-     SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
+     INSERT INTO assurance_submissions(ticket_id,delivery_sheet_import,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
+     SELECT ticket_id,true,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
      FROM candidates WHERE matches=1
-     ON CONFLICT(ticket_id,technician_id) DO NOTHING RETURNING id`,[JSON.stringify(responses.slice(start,start+200))]);
+     ON CONFLICT(ticket_id) WHERE delivery_sheet_import DO UPDATE SET
+      delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
+      response_connection_type=excluded.response_connection_type,submitted_at=excluded.submitted_at,
+      edit_deadline=excluded.edit_deadline,updated_at=now(),version=assurance_submissions.version+1
+     WHERE assurance_submissions.submitted_at < excluded.submitted_at
+     RETURNING id`,[JSON.stringify(responses.slice(start,start+200))]);
     imported+=inserted.length;
    }
    await tx.query("UPDATE delivery_response_sync_state SET sync_status='success',last_success_at=now(),imported=$1 WHERE id=1",[imported]);

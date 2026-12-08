@@ -335,6 +335,40 @@ for(const mod of ['Control','Meta'])test(`Phase 1 typing autosave and all shortc
  await expect(cell('Mobile')).toHaveValue('0077');
 });
 
+test('Inventory configuration saves and syncs a sheet for the selected project and month',async({page})=>{
+ await fixtures(page,'controller','light');
+ await page.setViewportSize({width:375,height:850});
+ const delivery={...project,name:'Service Delivery'};
+ const assurance={...project,id:orderId,name:'Service Assurance',code:'SERVICE_DELIVERY'};
+ await page.route('**/api/projects',route=>route.fulfill({json:[delivery,assurance]}));
+ let configuration:Record<string,unknown>|null=null;
+ await page.route('**/api/inventory-sheet-configurations**',async route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:configuration?[configuration]:[]});
+  if(new URL(route.request().url()).searchParams.get('mode')==='sync'){
+   expect(route.request().postDataJSON()).toEqual({id:ticketId});
+   return route.fulfill({json:{imported:12}});
+  }
+  const saved=route.request().postDataJSON();
+  expect(saved).toMatchObject({project_id:assurance.id,month:'2026-12',tab_name:'Dashboard 2026'});
+  configuration={...saved,id:ticketId,version:1};
+  return route.fulfill({json:{id:ticketId}});
+ });
+ await page.goto('/controller/configuration');
+ await page.getByRole('tab',{name:'Inventory',exact:true}).click();
+ const inventoryTabs=page.getByRole('tablist',{name:'Inventory projects'});
+ await inventoryTabs.getByRole('tab',{name:'Service Assurance'}).click();
+ const panel=page.getByRole('tabpanel',{name:'Service Assurance',exact:true});
+ await panel.getByLabel('Month',{exact:true}).fill('2026-12');
+ await panel.getByLabel('Google Sheet URL').fill('https://docs.google.com/spreadsheets/d/test123/edit');
+ await panel.getByLabel('Sheet/Tab Name').fill('Dashboard 2026');
+ await panel.getByRole('button',{name:'Save inventory sheet'}).click();
+ await expect(panel.getByText('2026-12 · Dashboard 2026')).toBeVisible();
+ await panel.getByRole('button',{name:'Sync now'}).click();
+ await expect(panel.getByRole('status')).toHaveText('Synced 12 materials for 2026-12.');
+ await inventoryTabs.getByRole('tab',{name:'Service Delivery'}).click();
+ await expect(page.getByText('2026-12 · Dashboard 2026')).toHaveCount(0);
+});
+
 test('Service Delivery opens a technician response filtered by date and order number',async({page})=>{
  await fixtures(page,'controller','light');
  await page.setViewportSize({width:375,height:850});

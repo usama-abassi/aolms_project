@@ -8,6 +8,7 @@ import {Input} from '../../../components/Input';
 import GoogleAccount from '../components/GoogleAccount';
 import OntSheetSync from '../components/OntSheetSync';
 import DeliveryResponseSync from '../components/DeliveryResponseSync';
+import InventorySheetConfiguration from '../components/InventorySheetConfiguration';
 import {Card} from '../../../components/Card';
 
 type Config={id:string;project_id:string;project_name:string;month_key:string;sheet_url:string;tab_name:string;version:number;last_success_at:string|null;last_attempt_at:string|null;sync_status:string;pending_changes:number;latest_error:string|null};
@@ -20,9 +21,9 @@ export default function Configuration(){
  const configs=useQuery({queryKey:['sheet-configurations'],queryFn:()=>api<Config[]>('/sheet-configurations'),refetchInterval:30000});
  const projects=useQuery({queryKey:['projects'],queryFn:()=>api<Array<{id:string;name:string;code:string}>>('/projects')});
  const [selected,setSelected]=useState(()=>typeof window!=='undefined'&&new URLSearchParams(window.location.search).has('google')?'google-account':''),[form,setForm]=useState<Form>(blank),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const special=['google-account','ont-inventory'].includes(selected)?selected:'';
+ const special=['google-account','ont-inventory','inventory'].includes(selected)?selected:'';
  const project=special?undefined:projects.data?.find(p=>p.id===selected)||projects.data?.[0];
- const tabs=[...(projects.data||[]),{id:'ont-inventory',name:'ONT Inventory Sync'},{id:'google-account',name:'Google Account'}];
+ const tabs=[...(projects.data||[]),{id:'inventory',name:'Inventory'},{id:'ont-inventory',name:'ONT Inventory Sync'},{id:'google-account',name:'Google Account'}];
  const activeId=special||project?.id||'google-account';
  const monthly=(configs.data||[]).filter(c=>c.project_id===project?.id).sort((a,b)=>b.month_key.localeCompare(a.month_key));
  function selectProject(id:string){setSelected(id);setForm(blank);setError('');}
@@ -48,7 +49,7 @@ export default function Configuration(){
      e.preventDefault();selectProject(list[next].id);document.getElementById(`configuration-tab-${list[next].id}`)?.focus();
     }} className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:opacity-50 ${p.id===activeId?'bg-primary-600 text-white':'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700'}`}>{p.name}</button>)}
    </div>
-   {activeId==='google-account'?<section role="tabpanel" id="configuration-panel-google-account" aria-labelledby="configuration-tab-google-account"><GoogleAccount/></section>:activeId==='ont-inventory'?<section role="tabpanel" id="configuration-panel-ont-inventory" aria-labelledby="configuration-tab-ont-inventory"><OntSheetSync/></section>:projects.isPending?<LoadingState message="Loading projects…"/>:!project?<Card>No projects configured.</Card>:<section role="tabpanel" id={`configuration-panel-${project.id}`} aria-labelledby={`configuration-tab-${project.id}`} className="min-w-0 space-y-4">
+   {activeId==='google-account'?<section role="tabpanel" id="configuration-panel-google-account" aria-labelledby="configuration-tab-google-account"><GoogleAccount/></section>:activeId==='ont-inventory'?<section role="tabpanel" id="configuration-panel-ont-inventory" aria-labelledby="configuration-tab-ont-inventory"><OntSheetSync/></section>:activeId==='inventory'?<section role="tabpanel" id="configuration-panel-inventory" aria-labelledby="configuration-tab-inventory">{projects.isPending?<LoadingState message="Loading projects…"/>:<InventorySheetConfiguration projects={projects.data??[]}/>}</section>:projects.isPending?<LoadingState message="Loading projects…"/>:!project?<Card>No projects configured.</Card>:<section role="tabpanel" id={`configuration-panel-${project.id}`} aria-labelledby={`configuration-tab-${project.id}`} className="min-w-0 space-y-4">
     {project.code==='SERVICE_ASSURANCE'&&<DeliveryResponseSync/>}
     <Card title={form.id?'Edit configuration':'Add configuration'}>
      <form onSubmit={save}><fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">

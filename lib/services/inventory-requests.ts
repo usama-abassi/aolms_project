@@ -5,14 +5,16 @@ import {uuid} from '@/lib/api';
 import {BadRequestException,ConflictException} from '@/lib/http';
 import {isPieceUnit} from '@/lib/inventory-units';
 
-// Include today's balance and any later reductions; future receipts are not available today.
+// Check today's balance and later reductions until the next independent opening balance.
 const balanceSql=`SELECT min(balance) AS available FROM (
  SELECT day,sum(delta) OVER (ORDER BY day) AS balance FROM (
   SELECT entry_date AS day,sum(CASE WHEN kind IN ('used','faulty') THEN -quantity ELSE quantity END) AS delta
-  FROM inventory_entries WHERE material_id=$1 GROUP BY entry_date
+  FROM inventory_effective_entries WHERE material_id=$1 GROUP BY entry_date
   UNION ALL SELECT $2::date,0
  ) changes
-) balances WHERE day >= $2::date`;
+) balances WHERE day >= $2::date
+ AND day < COALESCE((SELECT min(month) FROM inventory_sheet_balances
+  WHERE material_id=$1 AND month>$2::date AND opening IS NOT NULL),'infinity'::date)`;
 
 export class InventoryRequests{
  constructor(private db:Database){}
@@ -30,7 +32,7 @@ export class InventoryRequests{
   if(!project)throw new BadRequestException('Project is unavailable');
   return this.db.query(`SELECT m.id,m.name,m.item_code,m.unit,GREATEST(0,b.available)::float8 AS available
    FROM inventory_materials m CROSS JOIN LATERAL (
-    ${balanceSql.replace('material_id=$1','material_id=m.id').replaceAll('$2::date',"(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bahrain')::date")}
+    ${balanceSql.replaceAll('material_id=$1','material_id=m.id').replaceAll('$2::date',"(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bahrain')::date")}
    ) b WHERE m.project_id=$1 AND b.available>0 ORDER BY m.name,m.id`,[projectId]);
  }
  async deduct(body:any,actorId:string){
