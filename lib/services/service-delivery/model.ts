@@ -92,8 +92,8 @@ export function deliveryRow(a:AuditOrder){
  const row:(string|number)[]=Array(75).fill(''),r=a.response;
  for(const index of [10,12,18,22,27,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57])row[index]='-';
  for(const [index,key]of Object.entries(direct)){const value=r[key]??'';row[Number(index)]=value.trim()&&responseFields.find(f=>f.key===key)?.type==='number'?Number(value):value;}
- // Form timestamps are displayed in Bahrain, matching the Controller spreadsheet.
- row[0]=a.submission?.submitted_at?new Date(a.submission.submitted_at).getTime()/86400000+25569+3/24:'';
+ const workDate=Date.parse(a.order.work_date?.slice(0,10)??'');
+ row[0]=Number.isFinite(workDate)?workDate/86400000+25569:'';
  row[1]=r.C||a.technician;row[2]=a.order.ticket_number;row[3]=a.internalOrderType;row[4]=a.resolvedCloseType;row[30]=a.poNumber;
  const sum=(keys:string[])=>keys.reduce((n,k)=>n+(Number(r[k])||0),0);
  // The customer groups Wi-Fi 6 and F50 ONT quantities in column AB.

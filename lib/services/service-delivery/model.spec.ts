@@ -134,6 +134,7 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(material.C5.v).toBe('00123');
  expect(material.C6).toBeUndefined();
  expect(material.A5.z).toMatch(/d.*mmm/i);
+ expect(material.A5.v).toBe(Date.UTC(2026,10,1)/86400000+25569);
  expect(book.Sheets['Dashboard 2026'].AW5.v).toBe(20);
  expect(book.Sheets['Dashboard 2026'].AW7.v).toBe(2);
  expect(book.Sheets['Dashboard 2026'].AW8.v).toBe(1);
