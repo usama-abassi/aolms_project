@@ -19,6 +19,24 @@ function setup(t:any=ticket,s:any=null){
 }
 const values={B:'test@example.com',C:'Team',D:'123',E:'New',F:'Package',G:'Home Connect',BN:'Customer Existing ONT'};
 const payload={values,base_version:null,mutation_id:mutation,intent:'draft'};
+
+it('searches saved delivery responses across months and preserves draft status',async()=>{
+ const {service,query}=setup();
+ query.mockResolvedValue([
+  {id,ticket_number:'00123',work_date:'2026-10-31',status:'locked',submitted_at:'2026-11-01T00:00:00Z',delivery_fields:{D:'00123',BG:'Imported response'}},
+  {id:mutation,ticket_number:'00123',status:'draft',submitted_at:null,delivery_fields:{D:'00123'}}
+ ]);
+ const filters={order:' 00123 ',date:'2026-11-01',page:2};
+ await expect(service.technicianResponses(id,manager,filters)).resolves.toMatchObject({hasMore:false,rows:[
+  {orderNumber:'00123',workDate:'2026-10-31',status:'locked',values:{BG:'Imported response'}},
+  {orderNumber:'00123',status:'draft'}
+ ]});
+ expect(query).toHaveBeenCalledWith(expect.stringContaining("AT TIME ZONE 'Asia/Bahrain'"),[id,'00123','2026-11-01',26,25]);
+ await expect(service.technicianResponses(id,actor,filters)).rejects.toThrow('Controller access');
+ await expect(service.technicianResponses(id,manager,{...filters,date:'2026-11-31'})).rejects.toThrow('valid response date');
+ expect(query).toHaveBeenCalledTimes(1);
+});
+
 describe('Service Delivery backend authorization and concurrency',()=>{
  it('rejects a non-Delivered order even when its legacy status is Resolved',async()=>{const t={...ticket,spreadsheet_fields:{delivery:{actioned:'Rejected'}}};const {service,query}=setup(t);await expect(service.saveForm(id,payload,actor)).rejects.toThrow('Assignment changed');expect(query.mock.calls.some(([sql])=>sql.startsWith('INSERT'))).toBe(false);expect(canEdit(t,null,actor)).toBe(false);});
  it('rejects another technician',async()=>{await expect(setup().service.saveForm(id,payload,{...actor,userId:id})).rejects.toThrow('Assignment changed');});

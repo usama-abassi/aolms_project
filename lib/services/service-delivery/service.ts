@@ -11,6 +11,33 @@ export class ServiceDelivery {
  constructor(private db:Database){}
  async list(project:string,actor:Actor){managerOnly(actor);return this.db.query(`SELECT t.*,to_char(t.work_date,'YYYY-MM-DD') AS work_date,p.full_name technician_name,c.full_name controller_name FROM assurance_tickets t LEFT JOIN profiles p ON p.id=t.technician_id LEFT JOIN profiles c ON c.id=t.controller_id WHERE t.project_id=$1 ORDER BY t.work_date DESC,t.id`,[uuid(project)]);}
  async metadata(actor:Actor){managerOnly(actor);return {technicians:await this.db.query("SELECT id,full_name FROM profiles WHERE role='technician' AND is_active ORDER BY full_name")};}
+ async technicianResponses(project:string,actor:Actor,filters:{date:string;order:string;page:number}){
+  managerOnly(actor);
+  const projectId=uuid(project),order=filters.order.trim();
+  const {date,page}=filters;
+  if(date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||gridDate(date,false)!==date))throw new BadRequestException('Enter a valid response date');
+  if(!Number.isSafeInteger(page)||page<1||page>1_000_000)throw new BadRequestException('Invalid page');
+  const pageSize=25;
+  const rows=await this.db.query(`
+   SELECT s.*,t.ticket_number,t.package,to_char(t.work_date,'YYYY-MM-DD') AS work_date,
+    p.full_name technician_name,coalesce(s.submitted_at,s.last_saved_at,s.updated_at) AS response_at
+   FROM assurance_submissions s
+   JOIN assurance_tickets t ON t.id=s.ticket_id
+   JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
+   LEFT JOIN profiles p ON p.id=s.technician_id
+   WHERE t.project_id=$1 AND ($2='' OR trim(t.ticket_number)=$2 OR trim(s.delivery_fields->>'D')=$2)
+    AND ($3::date IS NULL OR (coalesce(s.submitted_at,s.last_saved_at,s.updated_at) AT TIME ZONE 'Asia/Bahrain')::date=$3::date)
+   ORDER BY response_at DESC NULLS LAST,s.id
+   LIMIT $4 OFFSET $5`,[projectId,order,date||null,pageSize+1,(page-1)*pageSize]);
+  return {
+   hasMore:rows.length>pageSize,
+   rows:rows.slice(0,pageSize).map(row=>({
+    id:row.id,orderNumber:row.ticket_number,workDate:row.work_date,technician:row.technician_name,
+    responseAt:row.response_at,status:row.submitted_at&&['submitted','locked'].includes(row.status)?row.status:'draft',
+    values:responseValues(row,row)
+   }))
+  };
+ }
  async saveOrder(body:any,actor:Actor,{sheetImport=false}={}){
   managerOnly(actor);const id=uuid(body.id),project=uuid(body.project_id),mutation=uuid(body.mutation_id);
   const keys=(await dynamicKeys(this.db,project,body.values?.work_date)).filter(key=>Object.hasOwn(body.values||{},key));

@@ -335,6 +335,36 @@ for(const mod of ['Control','Meta'])test(`Phase 1 typing autosave and all shortc
  await expect(cell('Mobile')).toHaveValue('0077');
 });
 
+test('Service Delivery opens a technician response filtered by date and order number',async({page})=>{
+ await fixtures(page,'controller','light');
+ await page.setViewportSize({width:375,height:850});
+ await page.route('**/api/service-delivery/workflow?*',route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(params.get('mode')==='metadata')return route.fulfill({json:{technicians:[]}});
+  if(params.get('mode')!=='responses')return route.fulfill({json:[]});
+  const matches=params.get('date')==='2026-12-01'&&params.get('order')==='2910881';
+  return route.fulfill({json:{hasMore:false,rows:matches?[{
+   id:ticketId,orderNumber:'2910881',workDate:'2026-11-30',status:'locked',technician:profile.full_name,
+   responseAt:'2026-11-30T21:30:00Z',values:{BG:'Technician’s saved notes'}
+  }]:[]}});
+ });
+ await page.goto('/controller/projects');
+ const button=page.getByRole('button',{name:'Technicians response'});
+ await button.click();
+ const dialog=page.getByRole('dialog',{name:'Technicians response'});
+ await expect(dialog.getByRole('status')).toContainText('No saved technician responses match');
+ await dialog.getByLabel('Response date (Bahrain)').fill('2026-12-01');
+ await dialog.getByLabel('Order number').fill('2910881');
+ await dialog.getByRole('button',{name:'Search'}).click();
+ await dialog.getByText('Order 2910881',{exact:true}).click();
+ await expect(dialog.getByText('Technician’s saved notes')).toBeVisible();
+ await expect(dialog.getByText('2026-11-30',{exact:true})).toBeVisible();
+ await expect(dialog.getByText('Submitted (locked)',{exact:false})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(dialog).toHaveCount(0);
+ await expect(button).toBeFocused();
+});
+
 test('Delivery grid shows one save status and contains wide cells on mobile',async({page})=>{
  await fixtures(page,'controller','light');
  await page.setViewportSize({width:375,height:850});
