@@ -40,6 +40,36 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string){
  return [...latest.values()];
 }
 
+const matchOrders=`WITH incoming AS (
+ SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,"order" text,fields jsonb)
+), candidates AS (
+ SELECT t.id ticket_id,t.technician_id,r."timestamp",r.fields,
+  count(*) OVER (PARTITION BY r."order") AS matches
+ FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
+ JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
+)`;
+
+const updateResponse=`delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
+ response_connection_type=excluded.response_connection_type,submitted_at=excluded.submitted_at,
+ edit_deadline=excluded.edit_deadline,updated_at=now(),version=assurance_submissions.version+1`;
+
+const importWithMigration=`${matchOrders}
+ INSERT INTO assurance_submissions(ticket_id,delivery_sheet_import,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
+ SELECT ticket_id,true,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
+ FROM candidates WHERE matches=1
+ ON CONFLICT(ticket_id) WHERE delivery_sheet_import DO UPDATE SET ${updateResponse}
+ WHERE assurance_submissions.submitted_at < excluded.submitted_at
+ RETURNING id`;
+
+// Older databases require an owner. Use the matched order's assignment and preserve native forms.
+const importBeforeMigration=`${matchOrders}
+ INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
+ SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
+ FROM candidates WHERE matches=1 AND technician_id IS NOT NULL
+ ON CONFLICT(ticket_id,technician_id) DO UPDATE SET ${updateResponse}
+ WHERE assurance_submissions.status='locked' AND assurance_submissions.submitted_at < excluded.submitted_at
+ RETURNING id`;
+
 export async function syncDeliveryResponses(){
  return db.transaction(async tx=>{
   const [lock]=await tx.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['service-delivery-technician-responses']);
@@ -51,24 +81,15 @@ export async function syncDeliveryResponses(){
    const metadata=await google.request(base+'?fields=properties(timeZone)');
    const data=await google.request(base+'/values/'+encodeURIComponent(`'${responseTab}'`)+'?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER');
    const responses=readDeliveryResponses(data.values??[],metadata.properties.timeZone);
+   const [schema]=await tx.query(`SELECT EXISTS(
+    SELECT 1 FROM pg_index
+    WHERE indexrelid=to_regclass('public.assurance_submission_delivery_sheet_ticket')
+    AND indisvalid
+   ) AS migrated`);
+   const importSql=schema.migrated?importWithMigration:importBeforeMigration;
    let imported=0;
    for(let start=0;start<responses.length;start+=200){
-    const inserted=await tx.query(`WITH incoming AS (
-      SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,"order" text,fields jsonb)
-     ), candidates AS (
-      SELECT t.id ticket_id,r."timestamp",r.fields,count(*) OVER (PARTITION BY r."order") AS matches
-      FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
-      JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
-     )
-     INSERT INTO assurance_submissions(ticket_id,delivery_sheet_import,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
-     SELECT ticket_id,true,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
-     FROM candidates WHERE matches=1
-     ON CONFLICT(ticket_id) WHERE delivery_sheet_import DO UPDATE SET
-      delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
-      response_connection_type=excluded.response_connection_type,submitted_at=excluded.submitted_at,
-      edit_deadline=excluded.edit_deadline,updated_at=now(),version=assurance_submissions.version+1
-     WHERE assurance_submissions.submitted_at < excluded.submitted_at
-     RETURNING id`,[JSON.stringify(responses.slice(start,start+200))]);
+    const inserted=await tx.query(importSql,[JSON.stringify(responses.slice(start,start+200))]);
     imported+=inserted.length;
    }
    await tx.query("UPDATE delivery_response_sync_state SET sync_status='success',last_success_at=now(),imported=$1 WHERE id=1",[imported]);
