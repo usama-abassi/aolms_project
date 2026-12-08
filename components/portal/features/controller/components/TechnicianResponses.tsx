@@ -57,7 +57,7 @@ export default function TechnicianResponses({projectId,userId}:{projectId:string
     </form>
     {responses.isPending&&<LoadingState message="Loading technician responses…"/>}
     {responses.error&&<p role="alert">Couldn’t load technician responses. {responses.error.message}</p>}
-    {responses.data?.rows.length===0&&<p role="status">No saved technician responses match. If the order is in the response sheet, check Response Sync in Configuration and confirm the order number identifies a single Service Delivery order.</p>}
+    {responses.data?.rows.length===0&&<p role="status">No saved technician responses match. Check Response Sync in Configuration. If the order number appears more than once, exactly one matching row must be marked Delivered.</p>}
     {responses.data?.rows.map(row=><details key={row.id} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
      <summary className="cursor-pointer break-words">
       <strong>Order {row.orderNumber}</strong>

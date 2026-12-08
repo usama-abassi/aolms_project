@@ -42,11 +42,18 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string){
 
 const matchOrders=`WITH incoming AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,"order" text,fields jsonb)
-), candidates AS (
- SELECT t.id ticket_id,t.technician_id,r."timestamp",r.fields,
-  count(*) OVER (PARTITION BY r."order") AS matches
+), matching_orders AS (
+ SELECT t.id ticket_id,t.technician_id,r."order",r."timestamp",r.fields,
+  coalesce(lower(trim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered',false) AS delivered
  FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
  JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
+), ranked_orders AS (
+ SELECT *,count(*) OVER (PARTITION BY "order") AS matches,
+  count(*) FILTER (WHERE delivered) OVER (PARTITION BY "order") AS delivered_matches
+ FROM matching_orders
+), candidates AS (
+ SELECT * FROM ranked_orders
+ WHERE matches=1 OR (delivered AND delivered_matches=1)
 )`;
 
 const updateResponse=`delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
@@ -56,7 +63,7 @@ const updateResponse=`delivery_fields=excluded.delivery_fields,response_order_ty
 const importWithMigration=`${matchOrders}
  INSERT INTO assurance_submissions(ticket_id,delivery_sheet_import,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
  SELECT ticket_id,true,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
- FROM candidates WHERE matches=1
+ FROM candidates
  ON CONFLICT(ticket_id) WHERE delivery_sheet_import DO UPDATE SET ${updateResponse}
  WHERE assurance_submissions.submitted_at < excluded.submitted_at
  RETURNING id`;
@@ -65,7 +72,7 @@ const importWithMigration=`${matchOrders}
 const importBeforeMigration=`${matchOrders}
  INSERT INTO assurance_submissions(ticket_id,technician_id,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
  SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
- FROM candidates WHERE matches=1 AND technician_id IS NOT NULL
+ FROM candidates WHERE technician_id IS NOT NULL
  ON CONFLICT(ticket_id,technician_id) DO UPDATE SET ${updateResponse}
  WHERE assurance_submissions.status='locked' AND assurance_submissions.submitted_at < excluded.submitted_at
  RETURNING id`;
