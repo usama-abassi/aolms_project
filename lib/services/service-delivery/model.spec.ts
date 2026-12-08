@@ -152,7 +152,11 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  const audit=auditOrder(order,[response],inventory);
  expect(audit.ready).toBe(true);
  expect(deliveryRow(audit).slice(61,66)).toEqual([2,'48575443FBBB68B6','','485754434B1C32BA','']);
- const book=XLSX.read(cpeDatabaseFile([audit],'2026-11'));
+ const regular=auditOrder({...order,ticket_number:'00999',spreadsheet_fields:{delivery:{...order.spreadsheet_fields.delivery,fttr_type:''}}},[response],inventory);
+ const book=XLSX.read(cpeDatabaseFile([audit,regular],'2026-11'));
+ expect(book.Sheets['2026 Delivery Assurance'].D3.v).toBe('00999');
+ expect(book.Sheets['2026 Delivery Assurance'].D4).toBeUndefined();
+ expect(book.Sheets.FTTR.C3.v).toBe('00123');
  expect(book.Sheets['2026 Delivery Assurance'].U3.v).toBe(27.33);
  expect(book.Sheets.FTTR.K3.v).toBe('Primary');
  expect(book.Sheets.FTTR.M3.v).toBe('4910005611');

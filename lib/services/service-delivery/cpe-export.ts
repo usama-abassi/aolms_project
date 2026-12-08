@@ -18,10 +18,11 @@ export function cpeDatabaseFile(orders:AuditOrder[],month:string):Uint8Array{
   const location=[order.ticket_number,date,'',order.exchange,order.block,order.road,order.building,order.flat];
   const connection=norm(order.order_type)==='upgrade'?'Upgrade':'New';
   if(order.nce_sn.trim()&&audit.poNumber){
-   const [description,charge]=poRates[audit.poNumber]??[audit.material?.description||audit.ontModel,''];
-   mainRows.push([mainRows.length+1,'New Quantity','Service Delivery',...location,description,1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',audit.resolvedCloseType,order.lo_name,labor[norm(audit.resolvedCloseType)]??'',charge]);
    if(audit.controllerOrderType==='New with FTTR'){
     fttrRows.push(['New','Delivery',...location,'Primary',1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',connection,order.lo_name,15,62.742]);
+   }else{
+    const [description,charge]=poRates[audit.poNumber]??[audit.material?.description||audit.ontModel,''];
+    mainRows.push([mainRows.length+1,'New Quantity','Service Delivery',...location,description,1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',audit.resolvedCloseType,order.lo_name,labor[norm(audit.resolvedCloseType)]??'',charge]);
    }
   }
   for(const extender of audit.extenders){
