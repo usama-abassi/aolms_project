@@ -102,6 +102,20 @@ it('checks ONT and PO for other matching order types',()=>{
  const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'Other',nce_sn:''}}};
  const audit=auditOrder(order,[{...submission,delivery_fields:{...submission.delivery_fields,E:'Other'}}],[]);
  expect(audit.issues).toContain('ONT Lookup Issue: Missing Nce SN');
+ expect(audit.serialIssues).toEqual(['nce_sn']);
+});
+
+it('allows Upgrade without the main ONT PO and still flags the affected AP slots',()=>{
+ const order={...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,
+  order_type:'New',connection_type:' Upgrade ',fttr_type:'F50',ap2_sn:'48575443FBBB68B6',ap4_sn:'partial'
+ }}};
+ const response={...submission,delivery_fields:{E:'New',G:'Home Connect'}};
+ const ap={serial_number:'48575443FBBB68B6',po_number:'PO-AP'};
+ const blocked=auditOrder(order,[response],[{serial_number:'ABC',po_number:''}]);
+ expect(blocked).toMatchObject({ontStatus:'Not applicable',poNumber:'',issues:[],serialIssues:['ap2_sn','ap4_sn'],ready:false});
+ const corrected={...order,spreadsheet_fields:{delivery:{...order.spreadsheet_fields.delivery,ap4_sn:'485754434B1C32BA'}}};
+ const ready=auditOrder(corrected,[response],[ap,{serial_number:'485754434B1C32BA',po_number:'PO-AP4'}]);
+ expect(ready).toMatchObject({ready:true,serialIssues:[],extenders:[{slot:2,poNumber:'PO-AP'},{slot:4,poNumber:'PO-AP4'}]});
 });
 
 

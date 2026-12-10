@@ -369,6 +369,44 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
  await expect(page.getByText('2026-12 · Dashboard 2026')).toHaveCount(0);
 });
 
+test('Service Delivery Audit edits flagged serials and refreshes Export Issues',async({page})=>{
+ await fixtures(page,'controller','light');
+ const order={ticket_number:'2908498',work_date:'2026-12-07',actioned:'Delivered',order_type:'New',
+  connection_type:'Home Connect',nce_sn:'old-ont',ap3_sn:'old-ap'};
+ let serialIssues=['nce_sn','ap3_sn'];
+ await page.route('**/api/service-delivery/workflow?*',route=>route.fulfill({json:[{
+  id:ticketId,order,technician:profile.full_name,submitted:true,submission:{id:orderId},response:{E:'New',G:'Home Connect'},
+  orderType:'Correct',closeType:'Correct',ontStatus:'Serial not found',poNumber:'',extenders:[],
+  issues:serialIssues.includes('nce_sn')?['ONT Lookup Issue: Serial not found']:[],
+  mappingIssues:serialIssues.includes('ap3_sn')?['FTTR AP-3: Serial not found']:[],
+  serialIssues,ready:!serialIssues.length
+ }]}));
+ await page.route(`**/api/service-delivery/workflow/${ticketId}`,route=>{
+  const correction=route.request().postDataJSON();
+  const field=correction.field as 'nce_sn'|'ap3_sn';
+  expect(correction).toMatchObject({source:'controller',previous:order[field]});
+  order[field]=correction.value;
+  serialIssues=serialIssues.filter(key=>key!==field);
+  return route.fulfill({json:{id:ticketId}});
+ });
+ await page.goto('/controller/audit');
+ const issues=page.getByRole('region',{name:'Export Issues'});
+ await issues.getByRole('button',{name:'ONT serial not found in inventory: 1'}).click();
+ for(const [label,previous,corrected] of [
+  ['ONT serial number','old-ont','48575443FBBB68B6'],['AP-3 serial number','old-ap','485754434B1C32BA']
+ ]){
+  const edit=page.getByRole('button',{name:`Edit ${label}`,exact:true});
+  await edit.click();
+  const dialog=page.getByRole('dialog',{name:'Correct order 2908498'});
+  const value=dialog.getByLabel('Corrected value');
+  await expect(value).toHaveValue(previous);
+  await value.fill(corrected);
+  await dialog.getByRole('button',{name:'Save correction'}).click();
+  await expect(edit).toHaveCount(0);
+ }
+ await expect(page.getByRole('button',{name:'Export ready records (1)',exact:true})).toBeEnabled();
+});
+
 test('Service Delivery opens a technician response filtered by date and order number',async({page})=>{
  await fixtures(page,'controller','light');
  await page.setViewportSize({width:375,height:850});

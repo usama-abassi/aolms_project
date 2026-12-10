@@ -4,6 +4,8 @@ export const responseFields=reference.response;
 export const deliveryTemplate=reference.delivery;
 export type Values=Record<string,string>;
 export const norm=(value:unknown)=>String(value??'').trim().toLowerCase();
+export const auditSerialLabels={nce_sn:'ONT serial number',ap1_sn:'AP-1 serial number',ap2_sn:'AP-2 serial number',ap3_sn:'AP-3 serial number',ap4_sn:'AP-4 serial number'};
+export type AuditSerialField=keyof typeof auditSerialLabels;
 export const responseTotals:Record<string,string[]>={BQ:['M','Y','AO','AZ'],BR:['T','AH','AT','H'],BS:['N','Z'],BT:['O','AC'],BU:['AJ','V'],BV:['L','X','AL','AX']};
 export function calculateResponse(values:Values):Values {const result={...values};for(const [key,inputs]of Object.entries(responseTotals))result[key]=String(inputs.reduce((sum,k)=>sum+(Number(values[k])||0),0));return result;}
 export function orderValues(t:any):Values {
@@ -20,7 +22,7 @@ export function responseValues(s:any,t:any):Values {
 export function compare(a:unknown,b:unknown,submitted:boolean){return !submitted?'Pending Submission':norm(a)&&norm(a)===norm(b)?'Correct':'Issue';}
 export function fttrExtenderSerials(order:Values){
  const empty=['','-','0','1','n/a','na','none'];
- return [1,2,3,4].flatMap(slot=>{
+ return ([1,2,3,4] as const).flatMap(slot=>{
   const serial=norm(order[`ap${slot}_sn`]);
   return empty.includes(serial)||serial===norm(order.nce_sn)?[]:[{serial,slot}];
  });
@@ -41,24 +43,32 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const resolvedOrderType=hasFttr&&!shiftOrder?'New with FTTR':family==='new'?'New':rawOrderType;
  const technicianOrderType=orderTypeFamily(r.E);
  const orderType=s&&hasFttr&&norm(r.E)?'Correct':compare(orderTypeFamily(resolvedOrderType),technicianOrderType,!!s);
- const useTechnicianCloseType=norm(o.connection_type)==='upgrade'&&!!norm(r.G);
+ const upgrade=norm(o.connection_type)==='upgrade';
+ const useTechnicianCloseType=upgrade&&!!norm(r.G);
  const resolvedCloseType=useTechnicianCloseType?r.G.trim():o.connection_type;
  const closeType=compare(resolvedCloseType,r.G,!!s);
  const issues:string[]=[];
  if(!s)issues.push('Pending Submission');else {if(orderType==='Issue')issues.push('Order Type Issue');if(closeType==='Issue')issues.push('Close Type Issue');}
  if(norm(o.actioned)!=='delivered')issues.push('Actioned is not Delivered');
  if(submitted.length>1&&!submitted.some(s=>s.technician_id===t.technician_id))issues.push('Multiple submitted responses require review');
- const requiresOnt=!shiftOrder;
+ const requiresOnt=!shiftOrder&&!upgrade;
+ const serialIssues:AuditSerialField[]=[];
  const lookup=(serial:string)=>[...new Map(inventory.filter(i=>norm(i.serial_number)===norm(serial)).map(i=>{
   const model=norm(i.model);
   const modelKey=['8x ont','x8'].includes(model)?'x8':model;
   return [JSON.stringify([norm(i.po_number),norm(i.item_code),modelKey]),i] as const;
  })).values()];
- const matches=lookup(o.nce_sn);
  let ontStatus=requiresOnt?'Pending validation':'Not applicable',poNumber='',ont:any=null;
- if(requiresOnt&&orderType==='Correct'){
-  ontStatus=!o.nce_sn.trim()?'Missing Nce SN':!matches.length?'Serial not found':matches.length>1?'Ambiguous serial':!String(matches[0].po_number??'').trim()?'Missing PO Number':'Correct';
-  if(ontStatus==='Correct'){ont=matches[0];poNumber=String(ont.po_number).trim();}else issues.push('ONT Lookup Issue: '+ontStatus);
+ if(!shiftOrder&&orderType==='Correct'){
+  const matches=lookup(o.nce_sn);
+  const result=!o.nce_sn.trim()?'Missing Nce SN':!matches.length?'Serial not found':matches.length>1?'Ambiguous serial':!String(matches[0].po_number??'').trim()?'Missing PO Number':'Correct';
+  if(result==='Correct'){
+   ont=matches[0];poNumber=String(ont.po_number).trim();
+  }else if(requiresOnt){
+   issues.push('ONT Lookup Issue: '+result);
+   serialIssues.push('nce_sn');
+  }
+  if(requiresOnt)ontStatus=result;
  }
  const itemCode=String(ont?.item_code??'').trim();
  const material=itemCode==='10000646'?{code:itemCode,description:'F50 ONT V166a-20,English',quantity:1}:
@@ -66,16 +76,18 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
  const seenExtenders=new Set<string>();
- const extenders=resolvedOrderType==='New with FTTR'&&s?fttrExtenderSerials(o).flatMap(({serial,slot})=>{
+ const extenders=(resolvedOrderType==='New with FTTR'||upgrade)&&s?fttrExtenderSerials(o).flatMap(({serial,slot})=>{
   const label=`FTTR AP-${slot} (WBS: ${serial.toUpperCase()})`;
   if(!/^[a-z0-9]{10,}$/.test(serial)){
    mappingIssues.push(`${label}: Full serial required`);
+   serialIssues.push(`ap${slot}_sn`);
    return [];
   }
   const devices=lookup(serial);
   const po=String(devices[0]?.po_number??'').trim();
   if(devices.length!==1||!po){
    mappingIssues.push(`${label}: ${devices.length>1?'Ambiguous serial':devices.length?'Missing PO Number':'Serial not found'}`);
+   serialIssues.push(`ap${slot}_sn`);
    return [];
   }
   if(seenExtenders.has(serial))return [];
@@ -83,7 +95,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
- return {id:t.id,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
+ return {id:t.id,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // Verified by the response-column references and matching material descriptions, not row offsets.
@@ -102,7 +114,7 @@ export function deliveryRow(a:AuditOrder){
   row[column]=a.material.quantity;
  }
  // BJ holds the device count; BK:BN keep the original AP serial fields.
- const apSerials=a.controllerOrderType==='New with FTTR'?a.extenders:fttrExtenderSerials(a.order);
+ const apSerials=a.controllerOrderType==='New with FTTR'||norm(a.order.connection_type)==='upgrade'?a.extenders:fttrExtenderSerials(a.order);
  row[61]=new Set(apSerials.map(device=>device.serial)).size;
  for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
  row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);row[74]=sum(['K','W','AK','AW']);

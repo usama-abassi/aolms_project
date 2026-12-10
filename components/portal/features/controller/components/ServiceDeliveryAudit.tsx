@@ -6,7 +6,7 @@ import RecordMonthSelect from '../../assurance/RecordMonthSelect';
 import {recordMonths,inRecordMonth} from '../../assurance/record-months';
 import {api} from '../../assurance/api';
 import type {DeliveryStockRow} from '@/lib/services/service-delivery/export';
-import {deliveryRow,deliveryTemplate,type AuditOrder} from '@/lib/services/service-delivery/model';
+import {auditSerialLabels,deliveryRow,deliveryTemplate,type AuditOrder,type AuditSerialField} from '@/lib/services/service-delivery/model';
 import {Button} from '../../../components/Button';
 import {Modal} from '../../../components/Modal';
 const exportReasons=(row:AuditOrder)=>row.submitted?[...new Set([...row.issues,...row.mappingIssues])]: [];
@@ -19,7 +19,7 @@ const reasonLabel=(reason:string)=>({
 export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
  const client=useQueryClient();
  const query=useQuery({queryKey:['delivery-audit',projectId],queryFn:()=>api<AuditOrder[]>(`/service-delivery/workflow?mode=audit&project_id=${projectId}`),refetchInterval:15000});
- const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[preview,setPreview]=useState(false),[page,setPage]=useState(0),[edit,setEdit]=useState<AuditOrder|null>(null),[history,setHistory]=useState<string|null>(null),[error,setError]=useState('');
+ const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[preview,setPreview]=useState(false),[page,setPage]=useState(0),[edit,setEdit]=useState<{row:AuditOrder;field?:AuditSerialField}|null>(null),[history,setHistory]=useState<string|null>(null),[error,setError]=useState('');
  const [exporting,setExporting]=useState<'material'|'cpe'|null>(null);
  const [blocker,setBlocker]=useState('');
  const [selectedMonth,setSelectedMonth]=useState<string|null>(null);
@@ -81,14 +81,53 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
  {(error||query.error)&&<p role="alert">{error||query.error?.message}</p>}{query.isPending?<LoadingState message="Loading audit…"/>:<div className="max-h-[65vh] overflow-auto"><table className="w-full border-collapse text-sm"><thead className="sticky top-0 bg-neutral-100 dark:bg-neutral-800"><tr>{(preview?['Readiness',...deliveryTemplate.headers[3].map((h,i)=>h||`Blank column ${i+1}`)]:['Order / Date','Team / Actioned','Submission','Controller Order Type','Technician Order Type','Order Type validation','Controller Close Type','Technician Close Type','Close Type validation','ONT / PO','Issues / Readiness','Actions']).map((h,i)=><th key={i} className="min-w-40 border p-2 text-left">{h}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id}>{preview?<><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}</td>{deliveryRow(r).map((v,i)=><td key={i} className="border p-2">{String(v)}</td>)}</>:<><td className="border p-2">{r.order.ticket_number}<div>{r.order.work_date.slice(0,10)}</div><details><summary>Controller details</summary>{Object.entries(r.order).map(([k,v])=><div key={k}>{k}: {v}</div>)}</details></td><td className="border p-2">{r.technician}<div>{r.order.actioned}</div></td><td className="border p-2">{r.submitted?'Submitted':'Not Submitted'}<div>{r.submission?.submitted_at?new Date(r.submission.submitted_at).toLocaleString():''}</div></td>{[
  {key:'order-type',values:[r.controllerOrderType??r.order.order_type,r.response.E],result:r.orderType},
  {key:'close-type',values:[r.order.connection_type,r.response.G],result:r.closeType},
-].map(({key,values,result})=><Fragment key={key}>{values.map((value,index)=><td key={index} className={`border p-2 ${result==='Issue'?'bg-danger-50 font-medium text-danger-800 dark:bg-danger-950 dark:text-danger-300':''}`}>{value||'—'}</td>)}<td className="border p-2">{result}</td></Fragment>)}<td className="border p-2">{r.ontStatus}<div className="break-all">{r.order.nce_sn}</div><div>{r.poNumber}</div>{r.extenders?.map(device=><div className="break-all" key={device.serial}>AP{device.slot}: {device.serial} · PO {device.poNumber}</div>)}{r.material&&<p>{r.material.code}: quantity {r.material.quantity}</p>}</td><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}</td><td className="border p-2"><Button variant="outline" onClick={()=>setEdit(r)}>Edit</Button><Button variant="ghost" onClick={()=>setHistory(r.id)}>History</Button></td></>}</tr>)}</tbody></table></div>}
+].map(({key,values,result})=><Fragment key={key}>{values.map((value,index)=><td key={index} className={`border p-2 ${result==='Issue'?'bg-danger-50 font-medium text-danger-800 dark:bg-danger-950 dark:text-danger-300':''}`}>{value||'—'}</td>)}<td className="border p-2">{result}</td></Fragment>)}<td className="border p-2">{r.ontStatus}<div className="break-all">{r.order.nce_sn}</div><div>{r.poNumber}</div>{r.extenders?.map(device=><div className="break-all" key={device.serial}>AP{device.slot}: {device.serial} · PO {device.poNumber}</div>)}{r.material&&<p>{r.material.code}: quantity {r.material.quantity}</p>}</td><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}
+ {r.submitted&&!!r.serialIssues?.length&&<div className="mt-2 flex flex-wrap gap-1">
+  {r.serialIssues.map(field=><Button key={field} size="sm" variant="outline" onClick={()=>setEdit({row:r,field})}>Edit {auditSerialLabels[field]}</Button>)}
+ </div>}
+ </td><td className="border p-2"><Button variant="outline" onClick={()=>setEdit({row:r})}>Edit</Button><Button variant="ghost" onClick={()=>setHistory(r.id)}>History</Button></td></>}</tr>)}</tbody></table></div>}
  <div className="flex gap-3"><Button disabled={!current} onClick={()=>setPage(current-1)}>Previous</Button><span>{rows.length} records · Page {current+1}</span><Button disabled={(current+1)*25>=rows.length} onClick={()=>setPage(current+1)}>Next</Button></div>
- {edit&&<Correction row={edit} close={()=>setEdit(null)} saved={async()=>{setEdit(null);await query.refetch();void client.invalidateQueries({queryKey:['delivery-orders']});void client.invalidateQueries({queryKey:['delivery-history']});}}/>}
+ {edit&&<Correction row={edit.row} initialField={edit.field} close={()=>setEdit(null)} saved={async()=>{setEdit(null);await query.refetch();void client.invalidateQueries({queryKey:['delivery-orders']});void client.invalidateQueries({queryKey:['delivery-history']});}}/>}
  {history&&<Modal isOpen onClose={()=>setHistory(null)} title="Correction and save history" size="lg">{histories.error&&<p role="alert">{histories.error.message}</p>}{histories.isPending?<LoadingState/>:histories.data?.map(h=><details key={h.id} className="border-b p-2"><summary>{new Date(h.created_at).toLocaleString()} · {h.modified_by||h.user_id} · {h.table_name==='assurance_tickets'?'Controller':'Technician'} · {h.new_values?.field||'Save'}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{JSON.stringify({previous:h.old_values,current:h.new_values},null,2)}</pre></details>)}</Modal>}
  </div>;
 }
-function Correction({row,close,saved}:{row:AuditOrder;close:()=>void;saved:()=>Promise<void>}){
- const [source,setSource]=useState('controller'),[field,setField]=useState('order_type'),[value,setValue]=useState(row.order.order_type),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const previous=(s:string,f:string)=>s==='controller'?row.order[f]:row.response[f==='order_type'?'E':'G'];
- return <Modal isOpen onClose={close} title={`Correct order ${row.order.ticket_number}`}><form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(`/service-delivery/workflow/${row.id}`,{method:'PATCH',body:JSON.stringify({source,field,value,previous:previous(source,field),submission_id:row.submission?.id})});await saved();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><fieldset disabled={busy} className="space-y-3"><label className="block">Source<select aria-label="Source" value={source} onChange={e=>{setSource(e.target.value);setValue(previous(e.target.value,field));}}><option value="controller">Controller</option><option value="technician" disabled={!row.submitted}>Technician</option></select></label><label className="block">Field<select aria-label="Field" value={field} onChange={e=>{setField(e.target.value);setValue(previous(source,e.target.value));}}><option value="order_type">Order Type</option><option value="connection_type">Connection Type</option></select></label><p>Current Controller: {row.order[field]}</p><p>Current Technician: {row.response[field==='order_type'?'E':'G']||'—'}</p><label className="block">Corrected value<input required className="block w-full rounded border bg-transparent p-2" value={value} onChange={e=>setValue(e.target.value)}/></label>{error&&<p role="alert">{error}</p>}<Button type="submit">Save correction</Button><Button type="button" variant="outline" onClick={close}>Cancel</Button></fieldset></form></Modal>;
+function Correction({row,initialField='order_type',close,saved}:{
+ row:AuditOrder;
+ initialField?:AuditSerialField|'order_type';
+ close:()=>void;
+ saved:()=>Promise<void>;
+}){
+ const [source,setSource]=useState('controller'),[field,setField]=useState<string>(initialField),[value,setValue]=useState(row.order[initialField]||''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const responseKey=(field:string)=>field==='order_type'?'E':field==='connection_type'?'G':'';
+ const previous=(source:string,field:string)=>source==='controller'?row.order[field]||'':row.response[responseKey(field)]||'';
+ const isSerial=Object.hasOwn(auditSerialLabels,field);
+ return <Modal isOpen onClose={close} title={`Correct order ${row.order.ticket_number}`}>
+  <form onSubmit={async event=>{
+   event.preventDefault();setBusy(true);setError('');
+   try{
+    await api(`/service-delivery/workflow/${row.id}`,{method:'PATCH',body:JSON.stringify({source,field,value,previous:previous(source,field),submission_id:row.submission?.id})});
+    await saved();
+   }catch(error){setError((error as Error).message);}finally{setBusy(false);}
+  }}>
+   <fieldset disabled={busy} className="space-y-3">
+    <label className="block">Source<select aria-label="Source" value={source} onChange={event=>{
+     const nextSource=event.target.value,nextField=nextSource==='technician'&&isSerial?'order_type':field;
+     setSource(nextSource);setField(nextField);setValue(previous(nextSource,nextField));
+    }}>
+     <option value="controller">Controller</option><option value="technician" disabled={!row.submitted}>Technician</option>
+    </select></label>
+    <label className="block">Field<select aria-label="Field" value={field} onChange={event=>{
+     setField(event.target.value);setValue(previous(source,event.target.value));
+    }}>
+     <option value="order_type">Order Type</option><option value="connection_type">Connection Type</option>
+     {source==='controller'&&row.serialIssues?.map(field=><option key={field} value={field}>{auditSerialLabels[field]}</option>)}
+    </select></label>
+    <p>Current Controller: {previous('controller',field)||'—'}</p>
+    {!isSerial&&<p>Current Technician: {previous('technician',field)||'—'}</p>}
+    <label className="block">Corrected value<input required className="block w-full rounded border bg-transparent p-2" value={value} onChange={event=>setValue(event.target.value)}/></label>
+    {error&&<p role="alert">{error}</p>}
+    <div className="flex flex-wrap gap-2"><Button type="submit">Save correction</Button><Button type="button" variant="outline" onClick={close}>Cancel</Button></div>
+   </fieldset>
+  </form>
+ </Modal>;
 }

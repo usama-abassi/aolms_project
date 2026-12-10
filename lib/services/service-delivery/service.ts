@@ -4,7 +4,7 @@ import {Database} from '@/lib/db';
 import {BadRequestException,ConflictException,ForbiddenException,NotFoundException} from '@/lib/http';
 import {managerOnly,uuid,type Actor} from '../assurance-tickets/assurance-tickets.service';
 import {gridDate} from '../assurance-tickets/grid-values';
-import {auditOrder,calculateResponse,controllerFields,fttrExtenderSerials,norm,orderValues,responseFields,responseValues} from './model';
+import {auditOrder,auditSerialLabels,calculateResponse,controllerFields,fttrExtenderSerials,norm,orderValues,responseFields,responseValues} from './model';
 import {ONT_SYNC_SOURCE_FILE} from '../google-sheets/ont-sheet-sync';
 
 export class ServiceDelivery {
@@ -129,7 +129,7 @@ export class ServiceDelivery {
    }
    const serials=[...new Set(records.flatMap(t=>{
     const order=orderValues(t);
-    const extenders=order.fttr_type.trim()?fttrExtenderSerials(order):[];
+    const extenders=order.fttr_type.trim()||norm(order.connection_type)==='upgrade'?fttrExtenderSerials(order):[];
     return [norm(order.nce_sn),...extenders.map(device=>device.serial)].filter(Boolean);
    }))];
    const inventory=await tx.query(`WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active)
@@ -140,13 +140,20 @@ export class ServiceDelivery {
  }
  async correct(id:string,body:any,actor:Actor){
   managerOnly(actor);uuid(id);
-  if(!['controller','technician'].includes(body.source)||!['order_type','connection_type'].includes(body.field)||typeof body.value!=='string'||!body.value.trim()||body.value.length>20000)throw new BadRequestException('Select a source, field and nonempty corrected value');
+  const standardField=['order_type','connection_type'].includes(body?.field);
+  const serialField=typeof body?.field==='string'&&Object.hasOwn(auditSerialLabels,body.field);
+  if(!['controller','technician'].includes(body?.source)||!(standardField||serialField&&body.source==='controller')||typeof body.value!=='string'||!body.value.trim()||body.value.length>20000)throw new BadRequestException('Select a source, field and nonempty corrected value');
   return this.db.transaction(async tx=>{
-   const [t]=await tx.query('SELECT * FROM assurance_tickets WHERE id=$1 FOR UPDATE',[id]);if(!t)throw new NotFoundException('Order not found');
+   const [t]=await tx.query(`SELECT * FROM assurance_tickets WHERE id=$1
+    AND (NOT $2::boolean OR project_id IN (SELECT id FROM projects WHERE code='SERVICE_ASSURANCE')) FOR UPDATE`,[id,serialField]);
+   if(!t)throw new NotFoundException('Order not found');
    let old=t,saved,table='assurance_tickets';
    if(body.source==='controller'){
     const v=orderValues(t);if(v[body.field]!==body.previous)throw new ConflictException('Value changed; reopen the correction');v[body.field]=body.value.trim();
-    const extra={...t.spreadsheet_fields,delivery:v,[body.field==='order_type'?'wbs_type':'wbs_connection_type']:body.value.trim()};
+    const extra={...t.spreadsheet_fields,delivery:v};
+    if(body.field==='order_type')extra.wbs_type=v.order_type;
+    if(body.field==='connection_type')extra.wbs_connection_type=v.connection_type;
+    if(body.field==='nce_sn')extra.new_ont_sn=v.nce_sn;
     [saved]=await tx.query('UPDATE assurance_tickets SET spreadsheet_fields=$2,version=version+1,updated_at=clock_timestamp() WHERE id=$1 RETURNING *',[id,JSON.stringify(extra)]);
    }else{
     table='assurance_submissions';[old]=await tx.query('SELECT * FROM assurance_submissions WHERE id=$1 AND ticket_id=$2 FOR UPDATE',[uuid(body.submission_id),id]);if(!old)throw new NotFoundException('Response not found');

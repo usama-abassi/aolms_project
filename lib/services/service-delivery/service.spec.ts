@@ -20,6 +20,19 @@ function setup(t:any=ticket,s:any=null){
 const values={B:'test@example.com',C:'Team',D:'123',E:'New',F:'Package',G:'Home Connect',BN:'Customer Existing ONT'};
 const payload={values,base_version:null,mutation_id:mutation,intent:'draft'};
 
+it.each(['nce_sn','ap4_sn'])('saves and logs an Audit correction for controller serial field %s',async field=>{
+ const {service,query}=setup(ticket);
+ const correction={source:'controller',field,value:' 485754434B1C32BA ',previous:''};
+ await service.correct(id,correction,manager);
+ const update=query.mock.calls.find(([sql])=>sql.startsWith('UPDATE assurance_tickets'))?.[1];
+ expect(JSON.parse(update![1])).toMatchObject({unrelated:'preserve',delivery:{[field]:'485754434B1C32BA'}});
+ if(field==='nce_sn')expect(JSON.parse(update![1]).new_ont_sn).toBe('485754434B1C32BA');
+ const history=query.mock.calls.find(([sql])=>sql.startsWith('INSERT INTO audit_logs'))?.[1];
+ expect(JSON.parse(history![5])).toMatchObject({field,value:'485754434B1C32BA'});
+ await expect(service.correct(id,{...correction,previous:'stale'},manager)).rejects.toThrow('Value changed');
+ await expect(service.correct(id,{...correction,source:'technician'},manager)).rejects.toThrow('Select a source');
+});
+
 it('searches saved delivery responses across months and preserves draft status',async()=>{
  const {service,query}=setup();
  query.mockResolvedValue([
