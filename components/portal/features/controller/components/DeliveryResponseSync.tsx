@@ -5,6 +5,7 @@ import {api} from '../../assurance/api';
 import {Button} from '../../../components/Button';
 import {LoadingState} from '../../../components/LoadingState';
 import {Modal} from '../../../components/Modal';
+import {responseSpreadsheetUrl,responseTab} from '@/lib/services/google-sheets/delivery-response-source';
 
 type Status={sync_status:string;last_attempt_at:string|null;last_success_at:string|null;latest_error:string|null;imported:number|null};
 const time=(value:string|null)=>value?new Date(value).toLocaleString():'—';
@@ -21,7 +22,8 @@ export default function DeliveryResponseSync(){
    <Button onClick={()=>sync.mutate()} isLoading={sync.isPending} disabled={status.isPending||data?.sync_status==='running'}>Sync Now</Button>
   }>
    <div className="space-y-3 text-sm">
-    <p>Service Delivery technician responses from <strong>Form Responses 1</strong>.</p>
+    <p>Service Delivery technician responses from <strong>{responseTab}</strong>.</p>
+    <p><a className="break-all text-primary-600 underline dark:text-primary-300" href={responseSpreadsheetUrl} target="_blank" rel="noreferrer">{responseSpreadsheetUrl}</a></p>
     {status.isPending&&!status.isError&&<LoadingState message="Loading sync status…"/>}
     {data&&<dl className="grid gap-3 sm:grid-cols-2" aria-live="polite">
      <div><dt className="font-medium">Status</dt><dd className="capitalize">{data.sync_status.replace(/_/g,' ')}</dd></div>

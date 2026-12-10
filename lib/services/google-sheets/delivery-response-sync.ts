@@ -3,8 +3,7 @@ import {db} from '@/lib/db';
 import {calculateResponse,norm,responseFields} from '../service-delivery/model';
 import {GoogleSheetsClient} from './google-client';
 
-export const responseSpreadsheetId='1lSqnRm2Z0vfWPWReITkfdXMq5Lg7K_EDuWiC2RJ8ofU';
-export const responseTab='Form Responses 1';
+import {responseSpreadsheetId,responseTab} from './delivery-response-source';
 
 const headerKey=(value:unknown)=>norm(value).replace(/\s+/g,' ');
 const headerAliases:Record<string,string>={email:'email address','order no':'order number','order no.':'order number','order #':'order number','submission timestamp':'timestamp'};

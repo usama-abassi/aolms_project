@@ -3,12 +3,16 @@ import {MaterialInventory} from './material-inventory';
 const id='11111111-1111-4111-8111-111111111111';
 const entry={kind:'received',material_id:id,mutation_id:id,date:'2026-09-01',quantity:2,reference:''};
 describe('Material inventory',()=>{
- it('supports any existing project without a code whitelist and scopes all balances to its ID',async()=>{
-  const query=vi.fn().mockResolvedValueOnce([{id}]).mockResolvedValue([]);
+ it.each([
+  [false,'inventory_entries','quantity'],[true,'inventory_effective_entries','reported_quantity']
+ ])('scopes balances to the project with the Inventory sheet schema enabled=%s',async(enabled,entries,quantity)=>{
+  const query=vi.fn().mockResolvedValueOnce([{id}]).mockResolvedValueOnce([{enabled}]).mockResolvedValue([]);
   const inventory=new MaterialInventory({query} as any);
   expect(await inventory.list(id,'2026-10')).toEqual({rows:[],history:[],requestHistory:[]});
   expect(query.mock.calls[0][0]).toBe('SELECT id FROM projects WHERE id=$1');
-  for(const call of query.mock.calls.slice(1)){expect(call[0]).toContain('m.project_id=$1');expect(call[1][0]).toBe(id);}
+  expect(query.mock.calls[2][0]).toContain(`LEFT JOIN ${entries} e`);
+  expect(query.mock.calls[3][0]).toContain(`e.${quantity}::float8`);
+  for(const call of query.mock.calls.slice(2)){expect(call[0]).toContain('m.project_id=$1');expect(call[1][0]).toBe(id);}
  });
  it('allows adding materials to newly created projects',async()=>{
   const query=vi.fn().mockResolvedValue([{id}]);
@@ -31,7 +35,7 @@ describe('Material inventory',()=>{
   expect(await inventory.create(id,entry,id)).toEqual({id});expect(query).toHaveBeenCalledTimes(2);
  });
  it('prevents resetting opening stock after another entry',async()=>{
-  const query=vi.fn().mockResolvedValueOnce([{id}]).mockResolvedValueOnce([]).mockResolvedValueOnce([{id}]);
+  const query=vi.fn().mockResolvedValueOnce([{id}]).mockResolvedValueOnce([]).mockResolvedValueOnce([{enabled:false}]).mockResolvedValueOnce([{id}]);
   const inventory=new MaterialInventory({query:vi.fn().mockResolvedValue([{id}]),transaction:fn=>fn({query})} as any);
   await expect(inventory.create(id,{...entry,kind:'opening'},id)).rejects.toThrow('first entry');
  });

@@ -4,17 +4,17 @@ import {Database} from '@/lib/db';
 import {uuid} from '@/lib/api';
 import {BadRequestException,ConflictException} from '@/lib/http';
 import {isPieceUnit} from '@/lib/inventory-units';
+import {inventoryLedger} from './inventory-ledger';
 
 // Check today's balance and later reductions until the next independent opening balance.
-const balanceSql=`SELECT min(balance) AS available FROM (
+const balanceSql=(ledger:Awaited<ReturnType<typeof inventoryLedger>>)=>`SELECT min(balance) AS available FROM (
  SELECT day,sum(delta) OVER (ORDER BY day) AS balance FROM (
   SELECT entry_date AS day,sum(CASE WHEN kind IN ('used','faulty') THEN -quantity ELSE quantity END) AS delta
-  FROM inventory_effective_entries WHERE material_id=$1 GROUP BY entry_date
+  FROM ${ledger.entries} WHERE material_id=$1 GROUP BY entry_date
   UNION ALL SELECT $2::date,0
  ) changes
 ) balances WHERE day >= $2::date
- AND day < COALESCE((SELECT min(month) FROM inventory_sheet_balances
-  WHERE material_id=$1 AND month>$2::date AND opening IS NOT NULL),'infinity'::date)`;
+ ${ledger.sheetOpeningLimit}`;
 
 export class InventoryRequests{
  constructor(private db:Database){}
@@ -30,9 +30,10 @@ export class InventoryRequests{
   uuid(projectId);
   const [project]=await this.db.query('SELECT id FROM projects WHERE id=$1 AND is_active',[projectId]);
   if(!project)throw new BadRequestException('Project is unavailable');
+  const ledger=await inventoryLedger(this.db);
   return this.db.query(`SELECT m.id,m.name,m.item_code,m.unit,GREATEST(0,b.available)::float8 AS available
    FROM inventory_materials m CROSS JOIN LATERAL (
-    ${balanceSql.replaceAll('material_id=$1','material_id=m.id').replaceAll('$2::date',"(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bahrain')::date")}
+    ${balanceSql(ledger).replaceAll('material_id=$1','material_id=m.id').replaceAll('$2::date',"(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bahrain')::date")}
    ) b WHERE m.project_id=$1 AND b.available>0 ORDER BY m.name,m.id`,[projectId]);
  }
  async deduct(body:any,actorId:string){
@@ -60,9 +61,10 @@ export class InventoryRequests{
    const materials=await tx.query('SELECT id,name,unit FROM inventory_materials WHERE project_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE',[projectId,items.map((i:{id:string})=>i.id)]);
    if(materials.length!==items.length)throw new BadRequestException('An inventory item does not belong to the selected project');
    const [{date}]=await tx.query("SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bahrain','YYYY-MM-DD') AS date");
+   const stockQuery=balanceSql(await inventoryLedger(tx));
    for(const item of items){
     if(isPieceUnit(materials.find((m:any)=>m.id===item.id).unit)&&!Number.isInteger(item.quantity))throw new BadRequestException('Quantity(Piece/s) must be a whole number');
-    const [stock]=await tx.query(`SELECT available::text,available >= $3::numeric AS sufficient FROM (${balanceSql}) stock`,[item.id,date,item.quantity]);
+    const [stock]=await tx.query(`SELECT available::text,available >= $3::numeric AS sufficient FROM (${stockQuery}) stock`,[item.id,date,item.quantity]);
     if(!stock.sufficient)throw new BadRequestException(`Insufficient stock for ${materials.find((m:any)=>m.id===item.id).name}. Available: ${stock.available}`);
    }
    for(const item of items)await tx.query(`INSERT INTO inventory_entries(material_id,kind,quantity,entry_date,reference,actor_id,mutation_id)

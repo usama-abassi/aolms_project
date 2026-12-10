@@ -3,6 +3,7 @@ import {db} from '@/lib/db';
 import {SheetSyncService} from '@/lib/services/google-sheets/sync-service';
 import {OntSheetSyncService} from '@/lib/services/google-sheets/ont-sheet-sync';
 import {syncDeliveryResponses} from '@/lib/services/google-sheets/delivery-response-sync';
+import {hasInventorySheetSchema} from '@/lib/services/inventory-ledger';
 import {InventorySheetSync} from '@/lib/services/google-sheets/inventory-sheet-sync';
 export const runtime='nodejs';
 export const maxDuration=300;
@@ -30,9 +31,9 @@ async function syncConfiguredSheets(){
   }catch(e){const message=e instanceof Error?e.message:'Synchronization failed';await db.query("UPDATE sheet_configurations SET sync_status='error',latest_error=$2,last_attempt_at=now() WHERE id=$1 AND sync_status<>'review_required'",[c.id,message]);}}
  }));
  try{await syncDeliveryResponses();}catch(error){console.error('Service Delivery technician response synchronization failed',error instanceof Error?error.message:error);}
- const inventoryConfigs=await db.query(`SELECT c.id,c.created_by FROM inventory_sheet_configurations c
+ const inventoryConfigs=await hasInventorySheetSchema(db)?await db.query(`SELECT c.id,c.created_by FROM inventory_sheet_configurations c
   JOIN profiles p ON p.id=c.created_by WHERE p.is_active AND p.role IN ('admin','controller')
-  ORDER BY c.last_attempt_at NULLS FIRST,c.id`);
+  ORDER BY c.last_attempt_at NULLS FIRST,c.id`):[];
  const inventorySync=new InventorySheetSync(db);
  for(const c of inventoryConfigs){
   try{await inventorySync.run(c.id,c.created_by);}

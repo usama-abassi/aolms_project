@@ -3,6 +3,7 @@ import {Database} from '@/lib/db';
 import {BadRequestException, ConflictException} from '@/lib/http';
 import {uuid} from '@/lib/api';
 import {isPieceUnit} from '@/lib/inventory-units';
+import {inventoryLedger} from './inventory-ledger';
 
 function date(value:unknown):string {
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value) throw new BadRequestException('Use a valid date');
@@ -24,6 +25,7 @@ export class MaterialInventory {
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException('Use a valid month');
   const start=date(month+'-01');
   await this.project(projectId);
+  const ledger=await inventoryLedger(this.db);
   const rows=await this.db.query(`SELECT m.id,m.item_code,m.name,m.unit,
    COALESCE(sum(CASE WHEN e.entry_date < $2::date THEN CASE WHEN e.kind IN ('used','faulty') THEN -e.quantity ELSE e.quantity END
     WHEN e.kind='opening' THEN e.quantity ELSE 0 END),0)::float8 AS opening,
@@ -31,10 +33,10 @@ export class MaterialInventory {
    COALESCE(sum(e.quantity) FILTER (WHERE e.kind='used' AND e.entry_date >= $2::date),0)::float8 AS used,
    COALESCE(sum(e.quantity) FILTER (WHERE e.kind='faulty' AND e.entry_date >= $2::date),0)::float8 AS faulty,
    COALESCE(sum(CASE WHEN e.kind IN ('used','faulty') THEN -e.quantity ELSE e.quantity END),0)::float8 AS remaining
-   FROM inventory_materials m LEFT JOIN inventory_effective_entries e ON e.material_id=m.id AND e.entry_date < ($2::date + interval '1 month')
+   FROM inventory_materials m LEFT JOIN ${ledger.entries} e ON e.material_id=m.id AND e.entry_date < ($2::date + interval '1 month')
    WHERE m.project_id=$1 GROUP BY m.id ORDER BY m.source_key NULLS LAST,m.created_at,m.id`,[projectId,start]);
-  const history=await this.db.query(`SELECT e.id,m.item_code,m.name,m.unit,e.kind,e.reported_quantity::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
-   FROM inventory_effective_entries e JOIN inventory_materials m ON m.id=e.material_id
+  const history=await this.db.query(`SELECT e.id,m.item_code,m.name,m.unit,e.kind,e.${ledger.reportedQuantity}::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
+   FROM ${ledger.entries} e JOIN inventory_materials m ON m.id=e.material_id
    WHERE m.project_id=$1 AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
    ORDER BY e.entry_date DESC,e.created_at DESC LIMIT 100`,[projectId,start]);
   const requestHistory=await this.db.query(`SELECT e.id,e.created_at,e.quantity::float8 AS quantity,e.reference,
@@ -74,21 +76,22 @@ export class MaterialInventory {
    }
    if(isPieceUnit(material.unit)&&!Number.isInteger(body.quantity))throw new BadRequestException('Quantity(Piece/s) must be a whole number');
    if(body.kind==='opening'){
-    const [exists]=await tx.query('SELECT id FROM inventory_effective_entries WHERE material_id=$1 LIMIT 1',[materialId]);
+    const ledger=await inventoryLedger(tx);
+    const [exists]=await tx.query(`SELECT id FROM ${ledger.entries} WHERE material_id=$1 LIMIT 1`,[materialId]);
     if(exists)throw new ConflictException('Opening stock must be the first entry for a material. Record additional stock as received.');
    }else{
     const [opening]=await tx.query("SELECT to_char(entry_date,'YYYY-MM-DD') AS date FROM inventory_entries WHERE material_id=$1 AND kind='opening'",[materialId]);
     if(opening&&entryDate<opening.date)throw new BadRequestException('Entry date cannot precede opening stock');
    }
    if(body.kind==='faulty'||body.kind==='used'){
+    const ledger=await inventoryLedger(tx);
     const [balance]=await tx.query(`SELECT min(balance)::float8 AS minimum FROM (
      SELECT sum(delta) OVER (ORDER BY day) AS balance,day FROM (
       SELECT entry_date AS day,sum(CASE WHEN kind IN ('used','faulty') THEN -quantity ELSE quantity END) AS delta
-      FROM inventory_effective_entries WHERE material_id=$1 GROUP BY entry_date
+      FROM ${ledger.entries} WHERE material_id=$1 GROUP BY entry_date
       UNION ALL SELECT $2::date,0
      ) d
-    ) b WHERE day >= $2::date AND day < COALESCE((SELECT min(month) FROM inventory_sheet_balances
-      WHERE material_id=$1 AND month>$2::date AND opening IS NOT NULL),'infinity'::date)`,[materialId,entryDate]);
+    ) b WHERE day >= $2::date${ledger.sheetOpeningLimit}`,[materialId,entryDate]);
     if(Number(balance.minimum)<body.quantity)throw new BadRequestException('Deduction exceeds available stock on this or a later date');
    }
    const [entry]=await tx.query('INSERT INTO inventory_entries(material_id,kind,quantity,entry_date,reference,actor_id,mutation_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[materialId,body.kind,body.quantity,entryDate,reference,actorId,mutationId]);

@@ -341,6 +341,7 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
  const delivery={...project,name:'Service Delivery'};
  const assurance={...project,id:orderId,name:'Service Assurance',code:'SERVICE_DELIVERY'};
  await page.route('**/api/projects',route=>route.fulfill({json:[delivery,assurance]}));
+ await page.route('**/api/delivery-response-sync',route=>route.fulfill({json:{sync_status:'not_started'}}));
  let configuration:Record<string,unknown>|null=null;
  await page.route('**/api/inventory-sheet-configurations**',async route=>{
   if(route.request().method()==='GET')return route.fulfill({json:configuration?[configuration]:[]});
@@ -354,6 +355,10 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
   return route.fulfill({json:{id:ticketId}});
  });
  await page.goto('/controller/configuration');
+ await page.getByRole('button',{name:'Response Sync',exact:true}).click();
+ const responseDialog=page.getByRole('dialog',{name:'Technician Response Sync'});
+ await expect(responseDialog.getByRole('link')).toHaveAttribute('href',/^https:\/\/docs\.google\.com\/spreadsheets\/d\//);
+ await responseDialog.getByRole('button',{name:'Close modal'}).click();
  await page.getByRole('tab',{name:'Inventory',exact:true}).click();
  const inventoryTabs=page.getByRole('tablist',{name:'Inventory projects'});
  await inventoryTabs.getByRole('tab',{name:'Service Assurance'}).click();
@@ -369,11 +374,15 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
  await expect(page.getByText('2026-12 · Dashboard 2026')).toHaveCount(0);
 });
 
-test('Service Delivery Audit edits flagged serials and refreshes Export Issues',async({page})=>{
+test('Service Delivery Audit corrects serials and retries a failed material export',async({page})=>{
  await fixtures(page,'controller','light');
  const order={ticket_number:'2908498',work_date:'2026-12-07',actioned:'Delivered',order_type:'New',
   connection_type:'Home Connect',nce_sn:'old-ont',ap3_sn:'old-ap'};
  let serialIssues=['nce_sn','ap3_sn'];
+ let inventoryFails=true;
+ await page.route('**/api/material-inventory/*',route=>inventoryFails
+  ?route.fulfill({status:500,json:{message:'Internal server error'}})
+  :route.fulfill({json:{rows:[]}}));
  await page.route('**/api/service-delivery/workflow?*',route=>route.fulfill({json:[{
   id:ticketId,order,technician:profile.full_name,submitted:true,submission:{id:orderId},response:{E:'New',G:'Home Connect'},
   orderType:'Correct',closeType:'Correct',ontStatus:'Serial not found',poNumber:'',extenders:[],
@@ -404,7 +413,17 @@ test('Service Delivery Audit edits flagged serials and refreshes Export Issues',
   await dialog.getByRole('button',{name:'Save correction'}).click();
   await expect(edit).toHaveCount(0);
  }
- await expect(page.getByRole('button',{name:'Export ready records (1)',exact:true})).toBeEnabled();
+ const exportButton=page.getByRole('button',{name:'Export ready records (1)',exact:true});
+ await exportButton.click();
+ await expect(page.getByRole('alert').filter({hasText:'Could not load inventory for 2026-12'})).toBeVisible();
+ inventoryFails=false;
+ const pendingDownload=page.waitForEvent('download');
+ await exportButton.click();
+ const download=await pendingDownload;
+ const filename='Delivery Material Consumption Report (White Pearls) December 2026.xlsx';
+ expect(download.suggestedFilename()).toBe(filename);
+ expect(await download.failure()).toBeNull();
+ await expect(page.getByRole('link',{name:filename})).toHaveAttribute('download',filename);
 });
 
 test('Service Delivery opens a technician response filtered by date and order number',async({page})=>{
