@@ -347,7 +347,7 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
   if(route.request().method()==='GET')return route.fulfill({json:configuration?[configuration]:[]});
   if(new URL(route.request().url()).searchParams.get('mode')==='sync'){
    expect(route.request().postDataJSON()).toEqual({id:ticketId});
-   return route.fulfill({json:{imported:12}});
+   return route.fulfill({json:{imported:12,withReceived:0,withFaulty:2}});
   }
   const saved=route.request().postDataJSON();
   expect(saved).toMatchObject({project_id:assurance.id,month:'2026-12',tab_name:'Dashboard 2026'});
@@ -369,7 +369,7 @@ test('Inventory configuration saves and syncs a sheet for the selected project a
  await panel.getByRole('button',{name:'Save inventory sheet'}).click();
  await expect(panel.getByText('2026-12 · Dashboard 2026')).toBeVisible();
  await panel.getByRole('button',{name:'Sync now'}).click();
- await expect(panel.getByRole('status')).toHaveText('Synced 12 materials for 2026-12.');
+ await expect(panel.getByRole('status')).toHaveText('Synced 12 materials for 2026-12. 0 with received stock and 2 with faulty stock.');
  await inventoryTabs.getByRole('tab',{name:'Service Delivery'}).click();
  await expect(page.getByText('2026-12 · Dashboard 2026')).toHaveCount(0);
 });

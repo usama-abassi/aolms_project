@@ -42,7 +42,8 @@ export function readInventorySheet(values:unknown[][]){
  if(headerIndex<0)throw new BadRequestException('The inventory tab needs Materials, Start of the Month Count, Received Materials and Faulty Materials headers.');
  const columns=locate(rows[headerIndex]);
  const materials=rows.slice(headerIndex+1).flatMap((row,index)=>{
-  const name=clean(row[columns.name]),code=clean(row[columns.code]),unit=clean(row[columns.unit]);
+  const name=clean(row[columns.name]),rawCode=clean(row[columns.code]),unit=clean(row[columns.unit]);
+  const code=normalize(rawCode)==='none'?'':rawCode;
   const opening=quantity(row[columns.opening],index+1,'Opening stock');
   const received=quantity(row[columns.received],index+1,'Received stock');
   const faulty=quantity(row[columns.faulty],index+1,'Faulty stock');
@@ -134,7 +135,12 @@ export class InventorySheetSync{
       IS DISTINCT FROM (excluded.opening,excluded.received,excluded.faulty)`,
      [JSON.stringify([...balances].map(([material_id,{opening,received,faulty}])=>({material_id,opening,received,faulty}))),config.month_start,actorId]);
     await tx.query('UPDATE inventory_sheet_configurations SET last_success_at=now(),latest_error=NULL WHERE id=$1',[id]);
-    return {imported:balances.size};
+    let withReceived=0,withFaulty=0;
+    for(const material of balances.values()){
+     if(material.received>0)withReceived++;
+     if(material.faulty>0)withFaulty++;
+    }
+    return {imported:balances.size,withReceived,withFaulty};
    });
   }catch(error){
    await this.db.query(`UPDATE inventory_sheet_configurations SET latest_error=$2

@@ -9,7 +9,7 @@ describe('Material inventory',()=>{
   const query=vi.fn().mockResolvedValueOnce([{id}]).mockResolvedValueOnce([{enabled}]).mockResolvedValue([]);
   const inventory=new MaterialInventory({query} as any);
   expect(await inventory.list(id,'2026-10')).toEqual({rows:[],history:[],requestHistory:[]});
-  expect(query.mock.calls[0][0]).toBe('SELECT id FROM projects WHERE id=$1');
+  expect(query.mock.calls[0][0]).toBe('SELECT id,code FROM projects WHERE id=$1');
   expect(query.mock.calls[2][0]).toContain(`LEFT JOIN ${entries} e`);
   expect(query.mock.calls[3][0]).toContain(`e.${quantity}::float8`);
   for(const call of query.mock.calls.slice(2)){expect(call[0]).toContain('m.project_id=$1');expect(call[1][0]).toBe(id);}

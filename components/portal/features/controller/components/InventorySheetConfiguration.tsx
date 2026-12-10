@@ -87,9 +87,9 @@ export default function InventorySheetConfiguration({projects}:{projects:Project
      </div>
      <div className="flex gap-2">
       <Button variant="outline" disabled={busy} onClick={()=>void run(async()=>{
-       const result=await api<{imported:number}>(url+'?mode=sync',{method:'POST',body:JSON.stringify({id:config.id})});
+       const result=await api<{imported:number;withReceived:number;withFaulty:number}>(url+'?mode=sync',{method:'POST',body:JSON.stringify({id:config.id})});
        await client.invalidateQueries({queryKey:['material-inventory']});
-       return `Synced ${result.imported} materials for ${config.month}.`;
+       return `Synced ${result.imported} materials for ${config.month}. ${result.withReceived} with received stock and ${result.withFaulty} with faulty stock.`;
       })}>Sync now</Button>
       <Button variant="ghost" disabled={busy} onClick={()=>{setForm({month:config.month,sheet_url:config.sheet_url,tab_name:config.tab_name,version:config.version});setMessage('');setError('');}}>Edit</Button>
      </div>
