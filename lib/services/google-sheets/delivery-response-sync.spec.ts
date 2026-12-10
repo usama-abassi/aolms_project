@@ -4,11 +4,37 @@ import {readDeliveryResponses} from './delivery-response-sync';
 
 it('keeps the latest response per order regardless of email',()=>{
  const header=responseFields.map(field=>field.label);
- const rows=[header,[46327,' TECH@example.com ','Team','00123','New'],[46327.5,'','Team','00123','New with FTTR'],[46327.25,'tech@example.com','Team','00123','Older']];
+ const rows=[header,
+  [46327,' TECH@example.com ','Team','00123','New','','Home Pass'],
+  [46327.5,'','Team','00123','New with FTTR','','Home Connect'],
+  [46327.25,'tech@example.com','Team','00123','Older','','Home Pass']];
  const [result]=readDeliveryResponses(rows,'Asia/Bahrain');
  expect(readDeliveryResponses(rows,'Asia/Bahrain')).toHaveLength(1);
  expect(result).toMatchObject({order:'00123',timestamp:'2026-11-01T09:00:00.000Z',fields:{E:'New with FTTR'}});
  expect(readDeliveryResponses([['Timestamp'],[46327]],'UTC')).toEqual([]);
+});
+
+it('keeps the latest valid 2913199 response when incomplete duplicates have blank or newer timestamps',()=>{
+ const rows=[
+  ['Timestamp','Order Number','FTTR Order Type','Connection Type','Installed ONT'],
+  ['12/9/2026 17:00:00','2913199','External - Shift (Modify)','Home Pass'],
+  ['12/9/2026 19:32:06','2913199','External - Shift (Modify) with FTTR','Overhead'],
+  ['',2913199],
+  ['12/10/2026 08:00:00',2913199,'',''],
+  ['12/10/2026 09:00:00',2913199,'New','  ']
+ ];
+ expect(readDeliveryResponses(rows,'Asia/Bahrain','en_US')).toMatchObject([
+  {order:'2913199',timestamp:'2026-12-09T16:32:06.000Z',fields:{E:'External - Shift (Modify) with FTTR',G:'Overhead'}}
+ ]);
+});
+
+it('uses the spreadsheet locale for text timestamps and rejects impossible dates',()=>{
+ const rows=[['Timestamp','Order Number','FTTR Order Type','Connection Type'],
+  ['09/12/2026 7:32:06 PM','001','New','Overhead'],
+  ['31/02/2027 08:00:00','001','New','Home Pass']];
+ expect(readDeliveryResponses(rows,'Asia/Bahrain','en_GB')).toMatchObject([
+  {order:'001',timestamp:'2026-12-09T16:32:06.000Z',fields:{G:'Overhead'}}
+ ]);
 });
 
 it('imports reordered known fields and ignores extra columns and accepts blank emails',()=>{
