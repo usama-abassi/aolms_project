@@ -32,6 +32,7 @@ function orderTypeFamily(value:unknown){
  if(label==='new with fttr')return 'new';
  return /^(external|internal)(?=\s*-|$)/.exec(label)?.[1]??label;
 }
+const groupedOntCodesByModel:Record<string,string>={w6:'10000471',fttrf50:'10000646'};
 export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const o=orderValues(t),submitted=submissions.filter(s=>s.submitted_at&&['submitted','locked'].includes(s.status));
  const s=submitted.find(s=>s.technician_id===t.technician_id)||submitted[0];
@@ -70,7 +71,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   }
   if(requiresOnt)ontStatus=result;
  }
- const itemCode=String(ont?.item_code??'').trim();
+ const itemCode=String(ont?.item_code??'').trim()||groupedOntCodesByModel[norm(ont?.model)];
  const material=itemCode==='10000646'?{code:itemCode,description:'F50 ONT V166a-20,English',quantity:1}:
   itemCode==='10000471'?{code:itemCode,description:'Wi-Fi 6 ONT',quantity:1}:
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
@@ -99,7 +100,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // Verified by the response-column references and matching material descriptions, not row offsets.
-const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',28:'BN',31:'BR',58:'BG',59:'BO'};
+const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',28:'BN',31:'BR',58:'BG'};
 export function deliveryRow(a:AuditOrder){
  const row:(string|number)[]=Array(75).fill(''),r=a.response;
  for(const index of [10,12,18,22,27,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57])row[index]='-';
@@ -107,6 +108,8 @@ export function deliveryRow(a:AuditOrder){
  const workDate=Date.parse(a.order.work_date?.slice(0,10)??'');
  row[0]=Number.isFinite(workDate)?workDate/86400000+25569:'';
  row[1]=r.C||a.technician;row[2]=a.order.ticket_number;row[3]=a.internalOrderType;row[4]=a.resolvedCloseType;row[30]=a.poNumber;
+ // The controller's NCE serial supplies BH and drives the reservation lookup for AE.
+ row[59]=a.order.nce_sn.trim();
  const sum=(keys:string[])=>keys.reduce((n,k)=>n+(Number(r[k])||0),0);
  // The customer groups Wi-Fi 6 and F50 ONT quantities in column AB.
  if(a.material){

@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest';
 import * as XLSX from 'xlsx';
 import {auditOrder,compare,controllerFields,responseFields,deliveryTemplate,deliveryRow,orderValues} from './model';
 import {deliveryFile,deliveryReportName} from './export';
+import {applyDeliveryUsage} from './dashboard-materials';
 const ticket={work_date:'2026-11-01',id:'order-1',ticket_number:'00123',technician_id:'tech-1',technician_name:'Team',status:'Resolved',spreadsheet_fields:{delivery:{actioned:'Delivered',order_type:'External',connection_type:'Home Connect',nce_sn:'ABC'}}};
 const submission={id:'response-1',technician_id:'tech-1',status:'submitted',submitted_at:'2026-10-01T10:00:00Z',response_order_type:'External',response_connection_type:'Home Connect',delivery_fields:{E:'External',G:'Home Connect',BN:'Customer Existing ONT',S:'2',AA:'3',AR:'4',BA:'5'}};
 describe('reference structure',()=>{
@@ -23,6 +24,21 @@ describe('ONT lookup and reproducible output',()=>{
  const s={...submission,delivery_fields:{...submission.delivery_fields,E:'NEW'}};
  const ont={serial_number:'ABC',po_number:'PO-123',item_code:'10000646'};
  it('uses an exact normalized serial and associated PO',()=>{const a=auditOrder(t,[s],[ont]);expect(a.ontStatus).toBe('Correct');expect(deliveryRow(a)[30]).toBe('PO-123');expect(a.material?.quantity).toBe(1);expect(a.mappingIssues).toEqual([]);expect(a.ready).toBe(true);expect(deliveryRow(a)[27]).toBe(1);expect(deliveryRow(a)[61]).toBe(0);});
+ it('exports the controller serial and its reservation regardless of the technician serial',()=>{
+  const serial='485754434B1C32BA';
+  const order={...t,spreadsheet_fields:{delivery:{...t.spreadsheet_fields.delivery,nce_sn:` ${serial} `}}};
+  const inventory=[{...ont,serial_number:serial.toLowerCase()}];
+  const audits=['','DIFFERENT-TECHNICIAN-SERIAL'].map(BO=>auditOrder(order,[{...s,delivery_fields:{...s.delivery_fields,BO}}],inventory));
+  const file=XLSX.read(deliveryFile(audits,{month:'2026-11',rows:[]})).Sheets['Material sheet'];
+  for(const row of [5,6]){
+   expect(file['AE'+row].v).toBe('PO-123');
+   expect(file['BH'+row].v).toBe(serial);
+  }
+  const existing=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BO:'EXISTING-ONT'}}],[]);
+  expect(deliveryRow(existing)[59]).toBe('ABC');
+  const missing=auditOrder({...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,nce_sn:''}}},[submission],[]);
+  expect(deliveryRow(missing)[59]).toBe('');
+ });
  it.each([[[], 'Serial not found'],[[{...ont,serial_number:'ABCD'}],'Serial not found'],[[ont,{...ont,po_number:'OTHER'}],'Ambiguous serial'],[[{...ont,po_number:''}],'Missing PO Number']])('blocks failed ONT lookup %j',(inventory,status)=>{const a=auditOrder(t,[s],inventory as any[]);expect(a.ontStatus).toBe(status);expect(a.ready).toBe(false);expect(a.poNumber).toBe('');});
  it('groups Wi-Fi 6 and F50 ONTs in AB without counting technician-only AP entries',()=>{
   const ap={...s,delivery_fields:{...s.delivery_fields,BC:'2'}};
@@ -32,6 +48,20 @@ describe('ONT lookup and reproducible output',()=>{
    expect(deliveryRow(a)[27]).toBe(1);
    expect(deliveryRow(a)[61]).toBe(0);
   }
+ });
+ it('counts matched Wi-Fi 6 and F50 stock with missing item codes in the export and inventory',()=>{
+  const audits=[
+   auditOrder(t,[s],[{...ont,item_code:null,model:' W6 '}]),
+   auditOrder(t,[s],[{...ont,item_code:'',model:'FTTRF50'}]),
+   auditOrder(t,[s],[{...ont,item_code:'10000647',model:'FTTRF50'}]),
+   auditOrder(t,[s],[{...ont,item_code:'',model:'W6 Retrived'}]),
+  ];
+  expect(audits.map(audit=>audit.material?.code)).toEqual(['10000471','10000646',undefined,undefined]);
+  const stock={id:'combined',item_code:'10000471 / 10000646',name:'Wi-Fi 6 and F50',unit:'piece',opening:388,received:0,used:0,faulty:0,remaining:388};
+  const workbook=XLSX.read(deliveryFile(audits,{month:'2026-11',rows:[stock]}));
+  const sheet=workbook.Sheets['Material sheet'];
+  expect([sheet.AB5.v,sheet.AB6.v,sheet.AB7.v,sheet.AB8.v]).toEqual([1,1,'-','-']);
+  expect(applyDeliveryUsage([stock],audits,'2026-11',new Map())[0]).toMatchObject({used:2,remaining:386});
  });
  it('treats repeated X8 inventory rows with the same PO as one lookup',()=>{
   const x8={...ont,model:'X8',item_code:''};
@@ -127,7 +157,7 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
  expect(a.ready).toBe(true);
  expect(row[index]).toBe(1);
  expect(row[index===69?70:69]).toBe('');
- expect(row[59]).toBe('SERIAL123');
+ expect(row[59]).toBe('ABC');
 });
 
 it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{
