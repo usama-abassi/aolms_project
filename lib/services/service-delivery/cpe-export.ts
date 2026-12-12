@@ -16,8 +16,9 @@ export function cpeDatabaseFile(orders:AuditOrder[],month:string):Uint8Array{
   if(!audit.ready||order.work_date.slice(0,7)!==month)continue;
   const date=Date.parse(order.work_date.slice(0,10))/86400000+25569;
   const location=[order.ticket_number,date,'',order.exchange,order.block,order.road,order.building,order.flat];
-  const connection=norm(order.order_type)==='upgrade'?'Upgrade':'New';
-  if(order.nce_sn.trim()&&audit.poNumber){
+  const upgradeCloseType=norm(order.connection_type)==='upgrade';
+  const connection=upgradeCloseType||norm(order.order_type)==='upgrade'?'Upgrade':'New';
+  if(!upgradeCloseType&&order.nce_sn.trim()&&audit.poNumber){
    if(audit.controllerOrderType==='New with FTTR'){
     fttrRows.push(['New','Delivery',...location,'Primary',1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',connection,order.lo_name,15,62.742]);
    }else{

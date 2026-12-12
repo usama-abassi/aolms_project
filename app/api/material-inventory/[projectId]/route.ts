@@ -6,6 +6,7 @@ export const dynamic='force-dynamic';
 const inventory=new MaterialInventory(db);
 export const GET=endpoint(['admin','controller'],({params,query,actor})=>{
  const month=query.get('month')||'',mode=query.get('mode'),project=params.projectId;
+ if(mode==='project-usage')return inventory.projectUsage(project,month);
  if(mode==='stock-history'||mode==='request-history')return inventory.history(project,month,mode==='stock-history'?'stock':'requests');
  return inventory.list(project,month,actor,mode!=='balances');
 });

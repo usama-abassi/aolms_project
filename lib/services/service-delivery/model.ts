@@ -72,7 +72,9 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   if(requiresOnt)ontStatus=result;
  }
  const itemCode=String(ont?.item_code??'').trim()||groupedOntCodesByModel[norm(ont?.model)];
- const material=itemCode==='10000646'?{code:itemCode,description:'F50 ONT V166a-20,English',quantity:1}:
+ const voiceH5=ont&&(['1000149','10000519'].includes(itemCode)||norm(ont.model)==='h5');
+ const material=voiceH5?{code:itemCode==='10000519'?itemCode:'1000149',description:'HUAWEI ECHOLIFE HG8M8240 H5',quantity:1}:
+  itemCode==='10000646'?{code:itemCode,description:'F50 ONT V166a-20,English',quantity:1}:
   itemCode==='10000471'?{code:itemCode,description:'Wi-Fi 6 ONT',quantity:1}:
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
@@ -100,7 +102,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // Verified by the response-column references and matching material descriptions, not row offsets.
-const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',28:'BN',31:'BR',58:'BG'};
+const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',31:'BR',58:'BG'};
 export function deliveryRow(a:AuditOrder){
  const row:(string|number)[]=Array(75).fill(''),r=a.response;
  for(const index of [10,12,18,22,27,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57])row[index]='-';
@@ -113,7 +115,7 @@ export function deliveryRow(a:AuditOrder){
  const sum=(keys:string[])=>keys.reduce((n,k)=>n+(Number(r[k])||0),0);
  // The customer groups Wi-Fi 6 and F50 ONT quantities in column AB.
  if(a.material){
-  const column=a.material.code==='10000527'?69:a.material.code==='10000526'?70:27;
+  const column=a.material.code==='10000527'?69:a.material.code==='10000526'?70:['1000149','10000519'].includes(a.material.code)?28:27;
   row[column]=a.material.quantity;
  }
  // BJ holds the device count; BK:BN keep the original AP serial fields.

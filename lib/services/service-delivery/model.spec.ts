@@ -39,6 +39,16 @@ describe('ONT lookup and reproducible output',()=>{
   const missing=auditOrder({...ticket,spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,nce_sn:''}}},[submission],[]);
   expect(deliveryRow(missing)[59]).toBe('');
  });
+ it.each([
+  {model:'H5',item_code:'',po_number:'4910005512'},
+  {model:'H5',item_code:'',po_number:'4910005999'},
+  {model:'',item_code:'10000519',po_number:'4910005998'},
+ ])('counts a verified Voice H5 in AC for $po_number',device=>{
+  const a=auditOrder(t,[s],[{serial_number:'ABC',...device}]);
+  expect(a.ready).toBe(true);
+  expect(deliveryRow(a).slice(27,29)).toEqual(['-',1]);
+  expect(deliveryRow(auditOrder(t,[s],[ont]))[28]).toBe('');
+ });
  it.each([[[], 'Serial not found'],[[{...ont,serial_number:'ABCD'}],'Serial not found'],[[ont,{...ont,po_number:'OTHER'}],'Ambiguous serial'],[[{...ont,po_number:''}],'Missing PO Number']])('blocks failed ONT lookup %j',(inventory,status)=>{const a=auditOrder(t,[s],inventory as any[]);expect(a.ontStatus).toBe(status);expect(a.ready).toBe(false);expect(a.poNumber).toBe('');});
  it('groups Wi-Fi 6 and F50 ONTs in AB without counting technician-only AP entries',()=>{
   const ap={...s,delivery_fields:{...s.delivery_fields,BC:'2'}};
@@ -164,7 +174,8 @@ it('exports the five customer tabs with monthly inventory and only that month’
  const order=auditOrder(ticket,[submission],[]);
  const other=auditOrder({...ticket,work_date:'2027-02-01'},[submission],[]);
  const pending=auditOrder(ticket,[],[]);
- const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7}]};
+ const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7},
+  {item_code:'10000646',name:'F50',unit:'piece',opening:388,received:0,used:30,faulty:0,remaining:358,cross_project_used:30}]};
  const bytes=deliveryFile([order,other,pending],stock);
  const book=XLSX.read(bytes,{cellStyles:true});
  const archive=XLSX.CFB.read(bytes,{type:'array'});
@@ -178,6 +189,7 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(material.C5.v).toBe('00123');
  expect(material.C6).toBeUndefined();
  expect(material.A5.z).toMatch(/d.*mmm/i);
+ expect(book.Sheets['Dashboard 2026'].R6.f).toBe("(SUM('Material sheet'!AB:AB)-'Material sheet'!AB$2)+30");
  expect(material.A5.v).toBe(Date.UTC(2026,10,1)/86400000+25569);
  expect(book.Sheets['Dashboard 2026'].AW5.v).toBe(20);
  expect(book.Sheets['Dashboard 2026'].AW7.v).toBe(2);
@@ -211,6 +223,15 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  expect(book.Sheets.FTTR.L4.v).toBe(1);
  expect(book.Sheets.FTTR.S4.v).toBe(5);
  expect(book.Sheets.FTTR.T4.v).toBe(29.75);
+ const upgrade=auditOrder({...order,spreadsheet_fields:{delivery:{...order.spreadsheet_fields.delivery,connection_type:' Upgrade '}}},[response],inventory);
+ expect(upgrade.ready).toBe(true);
+ expect(upgrade.resolvedCloseType).toBe('Home Connect');
+ const upgradeBook=XLSX.read(cpeDatabaseFile([upgrade],'2026-11'));
+ expect(upgradeBook.Sheets['2026 Delivery Assurance'].D3).toBeUndefined();
+ const upgradeRows=XLSX.utils.sheet_to_json<unknown[]>(upgradeBook.Sheets.FTTR,{header:1,range:2});
+ expect(upgradeRows.map(row=>[row[10],row[14],row[16]])).toEqual([
+  ['Edge','48575443FBBB68B6','Upgrade'],['Edge','485754434B1C32BA','Upgrade'],
+ ]);
  const unresolved=auditOrder(order,[response],inventory.slice(0,2));
  expect(unresolved.ready).toBe(false);
  expect(unresolved.mappingIssues).toContain('FTTR AP-3 (WBS: 485754434B1C32BA): Serial not found');

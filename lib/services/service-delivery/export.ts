@@ -3,7 +3,7 @@ import {deliveryRow,type AuditOrder} from './model';
 import {dashboardMaterialIndex} from './dashboard-materials';
 import template from './report-template.json';
 
-export type DeliveryStockRow={source_key?:string|null;item_code:string|null;name:string;unit:string;opening:number;received:number;used:number;faulty:number;remaining:number};
+export type DeliveryStockRow={source_key?:string|null;item_code:string|null;name:string;unit:string;opening:number;received:number;used:number;faulty:number;remaining:number;cross_project_used?:number};
 export type DeliveryStockMonth={month:string;rows:DeliveryStockRow[]};
 
 export function deliveryReportName(month:string){
@@ -50,16 +50,24 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
   const index=dashboardMaterialIndex(item),previous=dashboardInventory.get(index);
   if(index>=0&&(!previous||(!previous.source_key&&item.source_key)))dashboardInventory.set(index,item);
  }
+ const dashboardItems=(column:string)=>{
+  const item=dashboardInventory.get(XLSX.utils.decode_col(column)-1);
+  if(item)return [item];
+  const codes=String(dashboard[column+'2']?.v??'').match(/\b\d{7,8}\b/g)??[];
+  return codes.map(code=>inventory.get(code)).filter(value=>value!==undefined);
+ };
  updatePart('xl/worksheets/sheet2.xml',xml=>xml
   // The reference has a manually entered F30 total. Derive it from this export.
   .replace(/(<c r="AW6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BR5:BR${lastRow})</f><v>${values.reduce((total,row)=>total+(Number(row[69])||0),0)}</v>`)
+  .replace(/(<c r="([A-Z]+)6"[^>]*>)(<f>)([^<]*)(<\/f>)/g,(cell,start:string,column:string,open:string,formula:string,close:string)=>{
+   const used=dashboardItems(column).reduce((total,item)=>total+(item.cross_project_used??0),0);
+   return used?`${start}${open}(${formula})+${used}${close}`:cell;
+  })
   .replace(/<c\b([^>]*?\br="([A-Z]+)([578])"[^>]*?)(?:\/>|>(?:(?!<c\b|<\/c>)[\s\S])*<\/c>)/g,
   (cell,attributes:string,column:string,row:string)=>{
    if(column==='A')return cell;
-   const codes=String(dashboard[column+'2']?.v??'').match(/\b\d{7,8}\b/g)??[];
    const field=row==='5'?'opening':row==='7'?'received':'faulty';
-   const catalogItem=dashboardInventory.get(XLSX.utils.decode_col(column)-1);
-   const items=catalogItem?[catalogItem]:codes.map(code=>inventory.get(code)).filter(item=>item!==undefined);
+   const items=dashboardItems(column);
    const amount=items.reduce((total,item)=>total+item[field],0);
    return items.length?`<c${attributes}><v>${amount}</v></c>`:cell;
   }));

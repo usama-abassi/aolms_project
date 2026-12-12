@@ -34,9 +34,11 @@ export class MaterialInventory {
     WHEN e.kind='opening' THEN e.quantity ELSE 0 END),0)::float8 AS opening,
    COALESCE(sum(e.quantity) FILTER (WHERE e.kind='received' AND e.entry_date >= $2::date),0)::float8 AS received,
    COALESCE(sum(e.quantity) FILTER (WHERE e.kind='used' AND e.entry_date >= $2::date),0)::float8 AS used,
+   COALESCE(sum(e.quantity) FILTER (WHERE e.entry_date >= $2::date AND movement.used_by_project_id IS NOT NULL),0)::float8 AS cross_project_used,
    COALESCE(sum(e.quantity) FILTER (WHERE e.kind='faulty' AND e.entry_date >= $2::date),0)::float8 AS faulty,
    COALESCE(sum(CASE WHEN e.kind IN ('used','faulty') THEN -e.quantity ELSE e.quantity END),0)::float8 AS remaining
    FROM inventory_materials m LEFT JOIN ${ledger.entries} e ON e.material_id=m.id AND e.entry_date < ($2::date + interval '1 month')
+   LEFT JOIN inventory_entries movement ON movement.id=e.id
    WHERE m.project_id=$1 GROUP BY m.id ORDER BY m.source_key NULLS LAST,m.created_at,m.id`,[projectId,start]);
   const [history,requestHistory]=includeHistory
    ?await Promise.all([this.stockEntries(projectId,start,ledger),this.requestEntries(projectId,start)])
@@ -50,7 +52,7 @@ export class MaterialInventory {
    const ledgerUse=await this.db.query(`SELECT m.id,to_char(anchor.month,'YYYY-MM') AS "openingMonth",
      COALESCE(sum(e.quantity),0)::float8 AS quantity
      FROM inventory_materials m ${lastOpening}
-     LEFT JOIN inventory_entries e ON e.material_id=m.id AND e.kind='used' AND e.entry_date<$2::date
+     LEFT JOIN inventory_entries e ON e.material_id=m.id AND e.kind='used' AND e.used_by_project_id IS NULL AND e.entry_date<$2::date
       AND (anchor.month IS NULL OR e.entry_date>=anchor.month)
      WHERE m.project_id=$1 GROUP BY m.id,anchor.month`,[projectId,start]);
    const priorUse=new Map(ledgerUse.map(row=>[row.id,{openingMonth:row.openingMonth,quantity:row.quantity}]));
@@ -70,6 +72,15 @@ export class MaterialInventory {
   const start=this.monthStart(month);
   await this.project(projectId);
   return kind==='stock'?this.stockEntries(projectId,start,await inventoryLedger(this.db)):this.requestEntries(projectId,start);
+ }
+ async projectUsage(projectId:string,month:string){
+  const start=this.monthStart(month);
+  await this.project(projectId);
+  return this.db.query(`SELECT e.id,e.mutation_id,e.material_id,e.used_by_project_id,p.name AS project,
+   m.item_code,m.name,m.unit,e.quantity::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
+   FROM inventory_entries e JOIN inventory_materials m ON m.id=e.material_id JOIN projects p ON p.id=e.used_by_project_id
+   WHERE m.project_id=$1 AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
+   ORDER BY e.entry_date DESC,e.created_at DESC,e.id`,[projectId,start]);
  }
  private async stockEntries(projectId:string,start:string,ledger:Awaited<ReturnType<typeof inventoryLedger>>){
   return this.db.query(`SELECT e.id,m.item_code,m.name,m.unit,e.kind,e.${ledger.reportedQuantity}::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
@@ -94,22 +105,28 @@ export class MaterialInventory {
    const [item]=await this.db.query('INSERT INTO inventory_materials(project_id,item_code,name,unit) VALUES($1,$2,$3,$4) RETURNING id',[projectId,code,name,unit]);
    return item;
   }
+  const crossProject=body.kind==='project_usage';
+  const destination=crossProject?uuid(body.used_by_project_id??''):null;
+  const editId=crossProject&&body.id?uuid(body.id):null;
+  if(destination===projectId)throw new BadRequestException('Choose a different project');
+  if(crossProject)body={...body,kind:'used'};
   const adjustment=body.kind==='adjustment';
   if(adjustment){
    if(!['add','deduct'].includes(body.direction))throw new BadRequestException('Choose add or deduct stock');
    const reason=text(body.reference,480,true);
    body={...body,kind:body.direction==='add'?'received':'used',reference:`Stock correction: ${reason}`};
   }
-  if(!adjustment&&!['opening','received','faulty'].includes(body.kind))throw new BadRequestException('Choose opening stock, received or faulty');
+  if(!crossProject&&!adjustment&&!['opening','received','faulty'].includes(body.kind))throw new BadRequestException('Choose opening stock, received or faulty');
   const materialId=uuid(body.material_id),mutationId=uuid(body.mutation_id),entryDate=date(body.date);
   if(typeof body.quantity!=='number'||!Number.isFinite(body.quantity)||body.quantity<=0||body.quantity>=1e12||Math.abs(body.quantity*10000-Math.round(body.quantity*10000))>0.01)throw new BadRequestException('Quantity must be positive with up to four decimal places');
   const reference=text(body.reference??'',500);
   return this.db.transaction(async tx=>{
    const [material]=await tx.query('SELECT id,unit FROM inventory_materials WHERE id=$1 AND project_id=$2 FOR UPDATE',[materialId,projectId]);
    if(!material)throw new BadRequestException('Material does not belong to this project');
+   if(destination)await this.project(destination,tx);
    const [previous]=await tx.query('SELECT *,to_char(entry_date,\'YYYY-MM-DD\') AS date FROM inventory_entries WHERE mutation_id=$1',[mutationId]);
    if(previous){
-    if(previous.material_id!==materialId||previous.kind!==body.kind||Number(previous.quantity)!==body.quantity||previous.actor_id!==actorId||previous.reference!==reference||previous.date!==entryDate)throw new ConflictException('This request ID has already been used');
+    if(previous.material_id!==materialId||previous.kind!==body.kind||Number(previous.quantity)!==body.quantity||previous.actor_id!==actorId||previous.reference!==reference||previous.date!==entryDate||(previous.used_by_project_id??null)!==destination||(editId&&previous.id!==editId))throw new ConflictException('This request ID has already been used');
     return {id:previous.id};
    }
    if(isPieceUnit(material.unit)&&!Number.isInteger(body.quantity))throw new BadRequestException('Quantity(Piece/s) must be a whole number');
@@ -121,7 +138,30 @@ export class MaterialInventory {
     const [opening]=await tx.query("SELECT to_char(entry_date,'YYYY-MM-DD') AS date FROM inventory_entries WHERE material_id=$1 AND kind='opening'",[materialId]);
     if(opening&&entryDate<opening.date)throw new BadRequestException('Entry date cannot precede opening stock');
    }
-   if(body.kind==='faulty'||body.kind==='used'){
+   if(crossProject){
+    let entry;
+    let checkFrom=entryDate;
+    if(editId){
+     const [existing]=await tx.query(`SELECT mutation_id,to_char(entry_date,'YYYY-MM-DD') AS date FROM inventory_entries
+      WHERE id=$1 AND material_id=$2 AND used_by_project_id IS NOT NULL`,[editId,materialId]);
+     if(!existing||existing.mutation_id!==body.previous_mutation_id)throw new ConflictException('This usage entry changed. Refresh and try again.');
+     if(existing.date.slice(0,7)!==entryDate.slice(0,7))throw new BadRequestException('Keep the usage date in the original month');
+     checkFrom=existing.date<entryDate?existing.date:entryDate;
+     [entry]=await tx.query(`UPDATE inventory_entries SET quantity=$2,entry_date=$3,reference=$4,actor_id=$5,mutation_id=$6,used_by_project_id=$7
+      WHERE id=$1 RETURNING id`,[editId,body.quantity,entryDate,reference,actorId,mutationId,destination]);
+    }else{
+     [entry]=await tx.query(`INSERT INTO inventory_entries(material_id,kind,quantity,entry_date,reference,actor_id,mutation_id,used_by_project_id)
+      VALUES($1,'used',$2,$3,$4,$5,$6,$7) RETURNING id`,[materialId,body.quantity,entryDate,reference,actorId,mutationId,destination]);
+    }
+    await this.checkDeduction(tx,materialId,checkFrom,0);
+    return entry;
+   }
+   if(body.kind==='faulty'||body.kind==='used')await this.checkDeduction(tx,materialId,entryDate,body.quantity);
+   const [entry]=await tx.query('INSERT INTO inventory_entries(material_id,kind,quantity,entry_date,reference,actor_id,mutation_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[materialId,body.kind,body.quantity,entryDate,reference,actorId,mutationId]);
+   return entry;
+  });
+ }
+ private async checkDeduction(tx:Database,materialId:string,entryDate:string,quantity:number){
     const ledger=await inventoryLedger(tx);
     const [balance]=await tx.query(`SELECT min(balance)::float8 AS minimum FROM (
      SELECT sum(delta) OVER (ORDER BY day) AS balance,day FROM (
@@ -130,10 +170,6 @@ export class MaterialInventory {
       UNION ALL SELECT $2::date,0
      ) d
     ) b WHERE day >= $2::date${ledger.sheetOpeningLimit}`,[materialId,entryDate]);
-    if(Number(balance.minimum)<body.quantity)throw new BadRequestException('Deduction exceeds available stock on this or a later date');
-   }
-   const [entry]=await tx.query('INSERT INTO inventory_entries(material_id,kind,quantity,entry_date,reference,actor_id,mutation_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[materialId,body.kind,body.quantity,entryDate,reference,actorId,mutationId]);
-   return entry;
-  });
+    if(Number(balance.minimum)<quantity)throw new BadRequestException('Deduction exceeds available stock on this or a later date');
  }
 }

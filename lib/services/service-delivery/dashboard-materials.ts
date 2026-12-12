@@ -60,7 +60,7 @@ export function deliveryUsageByMonth(orders:AuditOrder[]){
 }
 
 export function applyDeliveryUsage<T extends MaterialIdentity&{
- id:string;opening:number;received:number;used:number;faulty:number;remaining:number;
+ id:string;opening:number;received:number;used:number;faulty:number;remaining:number;cross_project_used?:number;
 }>(rows:T[],orders:AuditOrder[],month:string,priorLedgerUse:Map<string,{openingMonth:string|null;quantity:number}>){
  const usage=deliveryUsageByMonth(orders);
  const current=usage.get(month);
@@ -80,7 +80,7 @@ export function applyDeliveryUsage<T extends MaterialIdentity&{
   for(const [period,totals]of usage){
    if(period<month&&(!ledger?.openingMonth||period>=ledger.openingMonth))previous+=totals[index];
   }
-  const opening=round(row.opening+(ledger?.quantity??0)-previous),used=round(current?.[index]??0);
+  const opening=round(row.opening+(ledger?.quantity??0)-previous),used=round((current?.[index]??0)+(row.cross_project_used??0));
   return {...row,opening,used,remaining:round(opening+row.received-used-row.faulty)};
  });
 }
