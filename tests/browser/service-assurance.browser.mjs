@@ -28,10 +28,11 @@ try{
  },{storage,user})
  await context.route(origin+'/**',route=>route.fulfill({json:route.request().url().includes('/auth/')?user:{...user,role,is_active:true,full_name:'Test Technician'}}))
  await context.route('**/api/**',async route=>{
-  const path=new URL(route.request().url()).pathname,post=route.request().method()==='POST'
+  const url=new URL(route.request().url()),path=url.pathname,post=route.request().method()==='POST'
   let result=[]
   if(path==='/api/projects')result=[{id:project,name:'Service Assurance',code:'SERVICE_DELIVERY',is_active:true}]
   else if(path==='/api/service-assurance/metadata')result={fields:schema.fields,technicians:[{id:uid,full_name:'Test Technician'}]}
+  else if(path.startsWith('/api/service-assurance')&&url.searchParams.get('mode')==='months')result=[];
   else if(path==='/api/service-assurance/audit')result=audit
   else if(path==='/api/service-assurance/tasks')result=[{id,ticket_number:'000123',team_name:'Test Technician',assigned_datetime:'',old_serial:'OLD',new_serial:'SN001',submitted_at:response.submitted_at}]
   else if(path.startsWith('/api/service-assurance/responses/')){

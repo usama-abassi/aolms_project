@@ -21,6 +21,8 @@ try{
  else if(path==='/api/service-delivery/workflow'){
   if(method==='POST'){const b=route.request().postDataJSON();savedOrders.push(b);const row={id:b.id,version:1,spreadsheet_fields:{delivery:b.values}};rows=[row];result=row;}
   else if(u.searchParams.get('mode')==='metadata')result={technicians:[{id:uid,full_name:'Test Technician'}]};
+  else if(u.searchParams.get('mode')==='audit-months')result=['2026-10'];
+  else if(u.searchParams.get('mode')==='months')result=[];
   else if(u.searchParams.get('mode')==='audit')result=audits;
   else result=rows;
  }else if(path.startsWith('/api/service-delivery/workflow/')){

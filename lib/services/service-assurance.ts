@@ -7,6 +7,7 @@ import {BadRequestException,ConflictException,ForbiddenException,NotFoundExcepti
 import {serviceAssuranceFields,serviceAssuranceResponseFields} from '@/lib/service-assurance-fields';
 import {needsAssuranceResponse,hasAssuranceAnswer,invalidAssuranceQuantities,assurancePOLookup,assuranceMaterialOutput} from '@/lib/service-assurance-rules'
 import {gridDate} from './assurance-tickets/grid-values';
+import {recordMonth} from './google-sheets/sync-model';
 import {ONT_SYNC_SOURCE_FILE} from './google-sheets/ont-sheet-sync';
 
 function textValues(input:unknown,keys:string[]){
@@ -16,6 +17,21 @@ function textValues(input:unknown,keys:string[]){
  return values;
 }
 function record(row:any){return {...row.raw_values,id:row.id,project_id:row.project_id,version:row.version,technician_id:row.technician_id,spreadsheet_fields:{}};}
+// Use the same year/month for both date forms accepted by the grid.
+const rawDate="regexp_replace(r.raw_values->>'date','^[[:space:]]+|[[:space:]]+$','','g')";
+const rawMonth=`CASE
+ WHEN ${rawDate} ~ '^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$'
+ THEN split_part(${rawDate},'-',1)||'-'||lpad(split_part(${rawDate},'-',2),2,'0')
+ WHEN ${rawDate} ~ '^[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}$'
+ THEN split_part(${rawDate},'/',3)||'-'||lpad(split_part(${rawDate},'/',2),2,'0')
+ END`;
+const latestRows=(filterTicket=false)=>`SELECT DISTINCT ON (project_id,btrim(raw_values->>'ticket_number')) *
+ FROM service_assurance_rows WHERE ($1::uuid IS NULL OR project_id=$1)
+ AND btrim(coalesce(raw_values->>'ticket_number',''))<>''
+ ${filterTicket?"AND btrim(raw_values->>'ticket_number')=$4":''}
+ ORDER BY project_id,btrim(raw_values->>'ticket_number'),created_at DESC,id DESC`;
+const monthsOf=(rows:Array<{date:string}>)=>[...new Set(rows.map(row=>recordMonth(row.date)).filter(Boolean))].sort().reverse();
+
 export class ServiceAssurance{
  constructor(private db:Database){}
  private async project(id:string,db=this.db){
@@ -24,7 +40,30 @@ export class ServiceAssurance{
   if(!project)throw new BadRequestException('Select the Service Assurance project');
  }
  async metadata(){return {fields:serviceAssuranceFields,technicians:await this.db.query("SELECT id,full_name FROM profiles WHERE role='technician' AND is_active ORDER BY full_name,id")};}
- async list(projectId:string){await this.project(projectId);return (await this.db.query('SELECT * FROM service_assurance_rows WHERE project_id=$1 ORDER BY created_at,id',[projectId])).map(record);}
+ async list(projectId:string,month:string|null=null,rowId:string|null=null){
+  await this.project(projectId);
+  const rows=await this.db.query(`SELECT r.* FROM service_assurance_rows r WHERE project_id=$1
+   AND ($2::text IS NULL OR ${rawMonth}=$2) AND ($3::uuid IS NULL OR r.id=$3) ORDER BY created_at,id`,[projectId,month,rowId?uuid(rowId):null]);
+  return rows.filter(row=>!month||recordMonth(row.raw_values.date)===month).map(record);
+ }
+ async months(projectId:string){
+  await this.project(projectId);
+  return monthsOf(await this.db.query("SELECT DISTINCT raw_values->>'date' AS date FROM service_assurance_rows WHERE project_id=$1",[projectId]));
+ }
+ async responseMonths(projectId:string|null,actor?:Actor,view:string|null=null){
+  if(projectId)await this.project(projectId);
+  if(actor&&actor.role!=='technician')throw new ForbiddenException('Technician access required');
+  const rows=await this.db.query(`SELECT DISTINCT r.raw_values->>'date' AS date,
+   r.raw_values->>'status' AS status,r.raw_values->>'resolution' AS resolution
+   FROM (${latestRows()}) r
+   JOIN projects pr ON pr.id=r.project_id AND pr.code='SERVICE_DELIVERY'
+   WHERE r.technician_id IS NOT NULL AND ($2::uuid IS NULL OR r.technician_id=$2)
+    AND ($3::text IS NULL OR ($3='submitted')=EXISTS (
+     SELECT 1 FROM service_assurance_responses a JOIN service_assurance_rows source ON source.id=a.row_id
+     WHERE source.project_id=r.project_id AND a.ticket_number=btrim(r.raw_values->>'ticket_number') AND a.submitted_at IS NOT NULL
+    ))`,[projectId,actor?.userId??null,view]);
+  return monthsOf(rows.filter(needsAssuranceResponse));
+ }
  async save(body:any,actor:Actor,{sheetImport=false}={}){
   const id=uuid(body?.id),projectId=uuid(body?.project_id),mutation=uuid(body?.mutation_id);
   if(body.base_version!==null&&(!Number.isInteger(body.base_version)||body.base_version<1))throw new BadRequestException('Record version is required');
@@ -61,31 +100,34 @@ export class ServiceAssurance{
   });
  }
  // Creation order determines the latest historical row, before eligibility or team filtering.
- private async authoritative(projectId:string|null,db=this.db){
-  return db.query(`SELECT r.*,p.full_name AS team,a.submitted_values AS response_values,a.submitted_at,a.submitted_by AS responder_id,s.raw_values AS draft_values,s.technician_id AS draft_responder_id,s.version AS response_version,t.full_name AS responder
-   FROM (SELECT DISTINCT ON (project_id,btrim(raw_values->>'ticket_number')) * FROM service_assurance_rows
-    WHERE ($1::uuid IS NULL OR project_id=$1) AND btrim(coalesce(raw_values->>'ticket_number',''))<>''
-    ORDER BY project_id,btrim(raw_values->>'ticket_number'),created_at DESC,id DESC) r
+ private async authoritative(projectId:string|null,db=this.db,month:string|null=null,technician:string|null=null,ticketNumber:string|null=null){
+  const form=ticketNumber!==null;
+  return db.query(`SELECT r.*,p.full_name AS team,a.submitted_values AS response_values,a.submitted_at,a.submitted_by AS responder_id,
+   t.full_name AS responder${form?',s.raw_values AS draft_values,s.technician_id AS draft_responder_id,s.version AS response_version':''}
+   FROM (${latestRows(form)}) r
    JOIN projects pr ON pr.id=r.project_id AND pr.code='SERVICE_DELIVERY'
    LEFT JOIN profiles p ON p.id=r.technician_id
-   LEFT JOIN LATERAL (SELECT s.* FROM service_assurance_responses s JOIN service_assurance_rows source ON source.id=s.row_id
+   ${form?`LEFT JOIN LATERAL (SELECT s.raw_values,s.technician_id,s.version
+    FROM service_assurance_responses s JOIN service_assurance_rows source ON source.id=s.row_id
     WHERE source.project_id=r.project_id AND s.ticket_number=btrim(r.raw_values->>'ticket_number')
-    ORDER BY s.updated_at DESC,s.row_id DESC LIMIT 1) s ON true
+    ORDER BY s.updated_at DESC,s.row_id DESC LIMIT 1) s ON true`:''}
    LEFT JOIN LATERAL (SELECT a.* FROM service_assurance_responses a JOIN service_assurance_rows source ON source.id=a.row_id
     WHERE source.project_id=r.project_id AND a.ticket_number=btrim(r.raw_values->>'ticket_number') AND a.submitted_at IS NOT NULL
     ORDER BY a.submitted_at DESC,a.row_id DESC LIMIT 1) a ON true
-   LEFT JOIN profiles t ON t.id=a.submitted_by`,[projectId])
+   LEFT JOIN profiles t ON t.id=a.submitted_by
+   WHERE ($2::text IS NULL OR ${rawMonth}=$2) AND ($3::uuid IS NULL OR r.technician_id=$3)`,ticketNumber===null?[projectId,month,technician]:[projectId,month,technician,ticketNumber])
  }
- async tasks(actor:Actor){
-  const rows=await this.authoritative(null)
-  return rows.filter(r=>r.technician_id===actor.userId&&needsAssuranceResponse(r.raw_values)).map(r=>({...record(r),team_name:r.team||'',submitted_at:r.submitted_at}))
+ async tasks(actor:Actor,month:string|null=null,view:string|null=null){
+  if(actor.role!=='technician')throw new ForbiddenException('Technician access required');
+  const rows=await this.authoritative(null,this.db,month,actor.userId)
+  return rows.filter(r=>r.technician_id===actor.userId&&(!month||recordMonth(r.raw_values.date)===month)&&needsAssuranceResponse(r.raw_values)&&(!view||(view==='submitted')===!!r.submitted_at)).map(r=>({...record(r),team_name:r.team||'',submitted_at:r.submitted_at}))
  }
- async audit(projectId:string){
+ async audit(projectId:string,month:string|null=null){
   await this.project(projectId)
-  const rows=await this.authoritative(projectId)
+  const rows=(await this.authoritative(projectId,this.db,month)).filter(r=>r.technician_id&&(!month||recordMonth(r.raw_values.date)===month)&&needsAssuranceResponse(r.raw_values))
   const serials=[...new Set(rows.map(r=>String(r.raw_values.new_serial||'').trim().toLowerCase()).filter(Boolean))]
   const equipment=serials.length?await this.db.query("WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active) SELECT data FROM equipment_records WHERE kind='ont' AND lower(btrim(data->>'serial_number'))=ANY($1::text[]) AND (NOT (SELECT active FROM synced) OR source_file=$2 OR source_file IS NULL OR source_file NOT LIKE 'ONT UPDATE .xlsx%')",[serials,ONT_SYNC_SOURCE_FILE]):[]
-  return rows.filter(r=>r.technician_id&&needsAssuranceResponse(r.raw_values)).map(r=>{
+  return rows.map(r=>{
    const v=r.raw_values,serial=String(v.new_serial||'').trim().toLowerCase()
    const po=serial?assurancePOLookup(equipment.filter(e=>String(e.data.serial_number||'').trim().toLowerCase()===serial).map(e=>e.data)):{po_number:'',po_status:'Not required'}
    const output=assuranceMaterialOutput(v,r.submitted_at?r.response_values:null,po.po_number,r.submitted_at)
@@ -104,7 +146,7 @@ export class ServiceAssurance{
  async form(id:string,actor:Actor){
   const [source]=await this.db.query('SELECT * FROM service_assurance_rows WHERE id=$1',[uuid(id)])
   if(!source)throw new NotFoundException('Ticket not found')
-  const row=(await this.authoritative(source.project_id)).find(r=>r.id===id)
+  const row=(await this.authoritative(source.project_id,this.db,null,null,String(source.raw_values.ticket_number??'').trim())).find(r=>r.id===id)
   if(!row||row.technician_id!==actor.userId)throw new ForbiddenException('This ticket is not currently assigned to you')
   if(!needsAssuranceResponse(row.raw_values))throw new BadRequestException('This ticket is no longer eligible')
   const own=row.draft_responder_id===actor.userId
@@ -124,7 +166,7 @@ export class ServiceAssurance{
    const [source]=await tx.query('SELECT * FROM service_assurance_rows WHERE id=$1',[id])
    if(!source)throw new NotFoundException('Ticket not found')
    await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE',[source.project_id])
-   const row=(await this.authoritative(source.project_id,tx)).find(r=>r.id===id)
+   const row=(await this.authoritative(source.project_id,tx,null,null,String(source.raw_values.ticket_number??'').trim())).find(r=>r.id===id)
    if(!row||row.technician_id!==actor.userId)throw new ForbiddenException('This ticket is not currently assigned to you')
    if(!needsAssuranceResponse(row.raw_values))throw new BadRequestException('This ticket is no longer eligible')
    if(body.version!==row.version||body.response_version!==(row.response_version||0))throw new ConflictException('This ticket or response changed. Reopen the form before saving.')

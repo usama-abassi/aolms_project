@@ -9,6 +9,8 @@ import { Button } from '../../../components/Button';
 import { Modal } from '../../../components/Modal';
 import ServiceAssuranceTasks from '../components/ServiceAssuranceTasks';
 import RequestInventory from '../components/RequestInventory';
+import RecordMonthSelect from '../../assurance/RecordMonthSelect';
+import {monthPath,useRecordMonths} from '../../assurance/useRecordMonths';
 
 export default function AssuranceTasks({ todo = false, audit = false, projectId }: { todo?: boolean; audit?: boolean; projectId?:string }) {
   const client=useQueryClient();
@@ -17,12 +19,19 @@ export default function AssuranceTasks({ todo = false, audit = false, projectId 
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [todo, audit, filter]);
   const user = useQuery({ queryKey: ['session-user-id'], queryFn: currentUserId });
+  const [selectedMonth,setSelectedMonth]=useState<string|null>(null);
+  const params=new URLSearchParams(audit?(projectId?{project_id:projectId}:{}):{view:todo?'pending':'submitted'});
+  const path=`/assurance-submissions/${audit?'audit':'tasks'}?${params}`;
+  const availableMonths=useRecordMonths(path+'&mode=months',!!user.data);
+  const months=availableMonths.data??[];
+  const month=selectedMonth??months[0]??'';
   const tasks = useQuery({
-    queryKey: [audit ? 'assurance-audit' : 'assurance-tasks', user.data, projectId], enabled: !!user.data,
-    queryFn: () => api<AuditData>(`/assurance-submissions/${audit ? 'audit' : 'tasks'}${audit&&projectId?'?project_id='+encodeURIComponent(projectId):''}`), refetchInterval: 60000,
+    queryKey:[audit?'assurance-audit':'assurance-tasks',user.data,projectId,todo,month],
+    enabled:!!user.data&&(availableMonths.isSuccess||selectedMonth!==null),
+    queryFn:({signal})=>api<AuditData>(monthPath(path,month),{signal}),refetchInterval:60000,
   });
-  if (user.isPending || tasks.isPending) return <LoadingState message="Loading tasks…"/>;
-  if (user.error || tasks.error) return <p role="alert">{user.error?.message || tasks.error?.message}</p>;
+  if(user.error||availableMonths.error)return <p role="alert">{user.error?.message||availableMonths.error?.message}</p>;
+  if(user.isPending||availableMonths.isPending)return <LoadingState message="Loading task months…"/>;
   const rows = (tasks.data?.rows || []).filter(r => audit
     ? filter === 'all' || (filter === 'completed' ? r.completed : !r.completed)
     : todo ? r.active_assignment && !r.completed : r.completed);
@@ -35,6 +44,9 @@ export default function AssuranceTasks({ todo = false, audit = false, projectId 
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-h2 font-semibold">{audit ? 'Audit' : todo ? 'To-Do' : 'Submitted Orders'}</h1>
       <div className="flex flex-wrap items-start gap-2">{todo&&!audit&&<RequestInventory userId={user.data!}/>}<Button variant="outline" onClick={() => { tasks.refetch(); if (!audit) void client.invalidateQueries({queryKey:['service-assurance-tasks',user.data]}); }}>Refresh</Button></div></div>
+    <RecordMonthSelect months={months} value={month} onChange={value=>{setSelectedMonth(value);setPage(0);}}/>
+    {tasks.isPending&&<LoadingState message="Loading Service Delivery tasks…"/>}
+    {tasks.error&&<p role="alert">{tasks.error.message}</p>}
     {audit && <div className="flex flex-wrap gap-3">{(['all', 'completed', 'pending'] as const).map(f =>
       <Button key={f} variant={filter === f ? 'primary' : 'outline'} aria-pressed={filter === f} onClick={() => setFilter(f)}>
         {f === 'all' ? 'All' : f === 'completed' ? `Completed: ${tasks.data?.counts.completed || 0}` : `To be completed: ${tasks.data?.counts.pending || 0}`}
@@ -51,7 +63,7 @@ export default function AssuranceTasks({ todo = false, audit = false, projectId 
         </dl>
         {r.completed && <p className="mt-3 border-t border-neutral-200 pt-3 text-sm text-neutral-500 dark:border-neutral-700">{r.can_edit && r.edit_deadline ? `Edit until ${new Date(r.edit_deadline).toLocaleString()}` : 'View only — editing is closed'}</p>}
       </article>)}
-      {!rows.length && <Card>No matching Service Delivery tasks.</Card>}
+      {!tasks.isPending&&!tasks.error&&!rows.length && <Card>No matching Service Delivery tasks.</Card>}
     </section>
     <Card title="Service Delivery" padding="none" className="hidden overflow-x-auto md:block">
       <table className="w-full text-left text-sm"><thead className="bg-neutral-100 dark:bg-neutral-800"><tr>
@@ -65,7 +77,7 @@ export default function AssuranceTasks({ todo = false, audit = false, projectId 
         <td className="p-3">{r.submitted_at ? new Date(r.submitted_at).toLocaleString() : '—'}</td>
         <td className="p-3">{!r.active_assignment ? 'View only' : r.can_edit ? (r.completed ? 'Edit available' : 'To-Do') : 'Edit expired'}
           {r.edit_deadline && <div className="text-xs">Until {new Date(r.edit_deadline).toLocaleString()}</div>}</td>
-      </tr>)}{!rows.length && <tr><td className="p-8" colSpan={9}>No matching Service Delivery tasks.</td></tr>}</tbody></table>
+      </tr>)}{!tasks.isPending&&!tasks.error&&!rows.length && <tr><td className="p-8" colSpan={9}>No matching Service Delivery tasks.</td></tr>}</tbody></table>
     </Card>
     {!audit && <ServiceAssuranceTasks key={`${user.data}:${todo}`} userId={user.data!} todo={todo}/>}
     {pages > 1 && <nav aria-label="Task pages" className="flex flex-wrap items-center justify-between gap-3"><Button variant="outline" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button><span className="text-sm">Page {currentPage + 1} of {pages}</span><Button variant="outline" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</Button></nav>}

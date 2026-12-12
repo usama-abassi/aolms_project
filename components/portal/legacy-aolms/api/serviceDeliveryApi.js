@@ -16,7 +16,7 @@ export const changeDate = async (selectedDate) => {
   const response = await authenticatedFetch(`${API_BASE_URL}/change-date`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ selectedDate }),
+    body: JSON.stringify({ selectedDate, selectedOnly:true }),
   });
   return handleResponse(response);
 };

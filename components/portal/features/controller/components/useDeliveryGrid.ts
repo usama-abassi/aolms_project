@@ -133,7 +133,7 @@ export function useDeliveryGrid(projectId:string,userId:string,fields:Field[],ti
  function retry(){for(const row of rows.current!)if(row.pending.length&&meaningful(row))void drain(row.id);}
  async function loadReview(id:string){
   if(busy.current.has(id)){setError('This row is saving. Review it once the request finishes.');return false;}
-  const [latest,serverDrafts]=await Promise.all([api<Ticket[]>(`${recordsPath}?project_id=${projectId}`),api<ServerDraft[]>(`${gridPath}?project_id=${projectId}`)]);
+  const [latest,serverDrafts]=await Promise.all([api<Ticket[]>(config.manual?`${recordsPath}?project_id=${projectId}&row_id=${id}`:`${recordsPath}?project_id=${projectId}`),api<ServerDraft[]>(`${gridPath}?project_id=${projectId}`)]);
   const d=serverDrafts.find(d=>d.id===id),record=latest.find(t=>t.id===id);
   reviewed.current.set(id,{record,version:d?.own_version??(d?.user_id===userId?d.version:0)});
   update();return true;

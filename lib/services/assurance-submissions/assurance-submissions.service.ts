@@ -16,10 +16,15 @@ export function canEdit(ticket: any, submission: any, actor: Actor, now = Date.n
 }
 
 
+const delivered=`(CASE WHEN t.spreadsheet_fields->'delivery' IS NOT NULL
+ THEN lower(trim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered' ELSE t.status='Resolved' END)`;
+const technicianTasks=`((t.technician_id=$1 AND ${delivered}) OR s.submitted_at IS NOT NULL)
+ AND (CASE $2::text WHEN 'pending' THEN s.submitted_at IS NULL WHEN 'submitted' THEN s.submitted_at IS NOT NULL ELSE true END)`;
+
 export class AssuranceSubmissionsService {
   constructor(private readonly db: DataSource) {}
 
-  async audit(actor: Actor, projectId?:string) {
+  async audit(actor: Actor, projectId?:string, from:string|null=null, to:string|null=null) {
     if(projectId) uuid(projectId);
     managerOnly(actor);
     const rows = await this.db.query(`SELECT t.id,t.ticket_number,t.work_date,t.circuit,t.exchange,t.service_type,t.status,
@@ -37,12 +42,31 @@ export class AssuranceSubmissionsService {
       ) owners ON true
       LEFT JOIN assurance_submissions s ON s.ticket_id=t.id AND s.technician_id=owners.technician_id
       LEFT JOIN profiles p ON p.id=owners.technician_id
-      WHERE ($1::uuid IS NULL OR t.project_id=$1)
-      ORDER BY (s.submitted_at IS NOT NULL) DESC,coalesce(s.submitted_at,t.updated_at) DESC,t.id,owners.technician_id`,[projectId??null]);
+      WHERE ($1::uuid IS NULL OR t.project_id=$1) AND ($2::date IS NULL OR t.work_date>=$2::date)
+        AND ($3::date IS NULL OR t.work_date<$3::date)
+      ORDER BY (s.submitted_at IS NOT NULL) DESC,coalesce(s.submitted_at,t.updated_at) DESC,t.id,owners.technician_id`,[projectId??null,from,to]);
     return { rows, counts: { completed: rows.filter((r:any)=>r.completed).length, pending: rows.filter((r:any)=>!r.completed).length }, server_time: new Date().toISOString() };
   }
 
-  async tasks(actor: Actor) {
+  async auditMonths(actor:Actor,projectId?:string){
+    if(projectId)uuid(projectId);
+    managerOnly(actor);
+    const rows=await this.db.query(`SELECT DISTINCT to_char(t.work_date,'YYYY-MM') AS month
+      FROM assurance_tickets t WHERE ($1::uuid IS NULL OR t.project_id=$1) AND t.work_date IS NOT NULL
+       AND (${delivered} OR EXISTS (SELECT 1 FROM assurance_submissions s WHERE s.ticket_id=t.id AND s.submitted_at IS NOT NULL))
+      ORDER BY month DESC`,[projectId??null]);
+    return rows.map(row=>row.month);
+  }
+
+  async taskMonths(actor:Actor,view:string|null){
+    if(actor.role!=='technician')throw new ForbiddenException('Technician access required');
+    const rows=await this.db.query(`SELECT DISTINCT to_char(t.work_date,'YYYY-MM') AS month
+      FROM assurance_tickets t LEFT JOIN assurance_submissions s ON s.ticket_id=t.id AND s.technician_id=$1
+      WHERE ${technicianTasks} AND t.work_date IS NOT NULL ORDER BY month DESC`,[actor.userId,view]);
+    return rows.map(row=>row.month);
+  }
+
+  async tasks(actor: Actor, view:string|null=null, from:string|null=null, to:string|null=null) {
     if (actor.role !== 'technician') throw new ForbiddenException('Technician access required');
     const rows = await this.db.query(`SELECT t.id,t.ticket_number,t.work_date,t.circuit,t.exchange,t.service_type,t.status,t.technician_id,
       p.full_name AS technician_name,s.id AS submission_id,s.status AS submission_status,s.submitted_at,s.updated_at AS submission_updated_at,
@@ -53,8 +77,8 @@ export class AssuranceSubmissionsService {
        AND (s.submitted_at IS NULL OR clock_timestamp() < s.submitted_at + interval '24 hours')) AS can_edit
       FROM assurance_tickets t LEFT JOIN assurance_submissions s ON s.ticket_id=t.id AND s.technician_id=$1
       LEFT JOIN profiles p ON p.id=t.technician_id
-      WHERE (t.technician_id=$1 AND (CASE WHEN t.spreadsheet_fields->'delivery' IS NOT NULL THEN lower(trim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered' ELSE t.status='Resolved' END)) OR s.submitted_at IS NOT NULL
-      ORDER BY (s.submitted_at IS NOT NULL) DESC,coalesce(s.submitted_at,t.updated_at) DESC,t.id`, [actor.userId]);
+      WHERE ${technicianTasks} AND ($3::date IS NULL OR t.work_date>=$3::date) AND ($4::date IS NULL OR t.work_date<$4::date)
+      ORDER BY (s.submitted_at IS NOT NULL) DESC,coalesce(s.submitted_at,t.updated_at) DESC,t.id`, [actor.userId,view,from,to]);
     return { rows, counts: { completed: rows.filter((r:any)=>r.completed).length, pending: rows.filter((r:any)=>!r.completed).length }, server_time: new Date().toISOString() };
   }
 

@@ -19,7 +19,9 @@ describe('Audit and technician tasks access', () => {
   it('keeps technician tasks scoped to their verified identity', async () => {
     db.query.mockResolvedValue([]);
     await service.tasks({ userId: 'tech', role: 'technician' });
-    expect(db.query.mock.calls[0][1]).toEqual(['tech']);
+    expect(db.query.mock.calls[0][1]).toEqual(['tech',null,null,null]);
+    await service.tasks({userId:'tech',role:'technician'},'pending','2026-12-01','2027-01-01');
+    expect(db.query.mock.calls[1][1]).toEqual(['tech','pending','2026-12-01','2027-01-01']);
     await expect(service.tasks({ userId: 'controller', role: 'controller' })).rejects.toThrow();
   });
 });

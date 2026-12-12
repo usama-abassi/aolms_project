@@ -9,7 +9,15 @@ import {ONT_SYNC_SOURCE_FILE} from '../google-sheets/ont-sheet-sync';
 
 export class ServiceDelivery {
  constructor(private db:Database){}
- async list(project:string,actor:Actor,beforeDate:string|null=null){managerOnly(actor);return this.db.query(`SELECT t.*,to_char(t.work_date,'YYYY-MM-DD') AS work_date,p.full_name technician_name,c.full_name controller_name FROM assurance_tickets t LEFT JOIN profiles p ON p.id=t.technician_id LEFT JOIN profiles c ON c.id=t.controller_id WHERE t.project_id=$1 AND ($2::date IS NULL OR t.work_date<$2::date) ORDER BY t.work_date DESC,t.id`,[uuid(project),beforeDate]);}
+ async list(project:string,actor:Actor,beforeDate:string|null=null,fromDate:string|null=null,orderId:string|null=null){managerOnly(actor);return this.db.query(`SELECT t.*,to_char(t.work_date,'YYYY-MM-DD') AS work_date,p.full_name technician_name,c.full_name controller_name FROM assurance_tickets t LEFT JOIN profiles p ON p.id=t.technician_id LEFT JOIN profiles c ON c.id=t.controller_id WHERE t.project_id=$1 AND ($2::date IS NULL OR t.work_date<$2::date) AND ($3::date IS NULL OR t.work_date>=$3::date) AND ($4::uuid IS NULL OR t.id=$4) ORDER BY t.work_date DESC,t.id`,[uuid(project),beforeDate,fromDate,orderId?uuid(orderId):null]);}
+ async months(project:string,actor:Actor,audit=false){
+  managerOnly(actor);
+  const rows=await this.db.query(`SELECT DISTINCT to_char(t.work_date,'YYYY-MM') AS month
+   FROM assurance_tickets t WHERE t.project_id=$1 AND t.work_date IS NOT NULL
+    AND (NOT $2::boolean OR lower(btrim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered')
+   ORDER BY month DESC`,[uuid(project),audit]);
+  return rows.map(row=>row.month);
+ }
  async metadata(actor:Actor){managerOnly(actor);return {technicians:await this.db.query("SELECT id,full_name FROM profiles WHERE role='technician' AND is_active ORDER BY full_name")};}
  async technicianResponses(project:string,actor:Actor,filters:{date:string;order:string;page:number}){
   managerOnly(actor);
@@ -115,12 +123,13 @@ export class ServiceDelivery {
    await this.log(tx,actor,'assurance_submissions',saved.id,old,saved);return saved;
   });
  }
- async audit(project:string,actor:Actor,beforeDate:string|null=null){
+ async audit(project:string,actor:Actor,beforeDate:string|null=null,fromDate:string|null=null){
   managerOnly(actor);
   return this.db.transaction(async tx=>{
    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-   const records=(await new ServiceDelivery(tx).list(project,actor,beforeDate)).filter(t=>norm(t.spreadsheet_fields?.delivery?.actioned)==='delivered');
-   const submissions=await tx.query('SELECT s.* FROM assurance_submissions s JOIN assurance_tickets t ON t.id=s.ticket_id WHERE t.project_id=$1 AND ($2::date IS NULL OR t.work_date<$2::date) ORDER BY s.submitted_at DESC NULLS LAST,s.id',[project,beforeDate]);
+   const records=(await new ServiceDelivery(tx).list(project,actor,beforeDate,fromDate)).filter(t=>norm(t.spreadsheet_fields?.delivery?.actioned)==='delivered');
+   if(!records.length)return [];
+   const submissions=await tx.query('SELECT s.* FROM assurance_submissions s JOIN assurance_tickets t ON t.id=s.ticket_id WHERE t.project_id=$1 AND s.ticket_id=ANY($2::uuid[]) ORDER BY s.submitted_at DESC NULLS LAST,s.id',[project,records.map(row=>row.id)]);
    const responsesByTicket=new Map<string,typeof submissions>();
    for(const submission of submissions){
     const responses=responsesByTicket.get(submission.ticket_id)??[];

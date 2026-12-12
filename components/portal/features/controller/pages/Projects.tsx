@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import {useSearchParams,useRouter,usePathname} from 'next/navigation';
 import { api, currentUserId } from '../../assurance/api';
 import RecordMonthSelect from '../../assurance/RecordMonthSelect';
-import {recordMonths} from '../../assurance/record-months';
+import {monthPath,useRecordMonths} from '../../assurance/useRecordMonths';
 const DeliverySpreadsheet=dynamic(()=>import('../components/DeliverySpreadsheet'),{loading:RouteSkeleton});
 const AssuranceSpreadsheet=dynamic(()=>import('../components/AssuranceSpreadsheet'),{loading:RouteSkeleton});
 import {type SyncColumn} from '@/lib/services/google-sheets/sync-model';
@@ -16,21 +16,31 @@ import TechnicianResponses from '../components/TechnicianResponses';
 export default function ControllerProjects(){
  const params=useSearchParams();const router=useRouter();const pathname=usePathname();const setParams=(values:Record<string,string>)=>router.push(pathname+'?'+new URLSearchParams(values));
  const projects=useQuery({queryKey:['controller-projects'],staleTime:30_000,queryFn:()=>api<Array<{id:string;name:string;code:string;is_active:boolean}>>('/projects'),refetchInterval:30000});
- const configs=useQuery({queryKey:['sheet-configurations'],queryFn:()=>api<Array<{project_id:string;month_key:string;columns:SyncColumn[]}>>('/sheet-configurations'),refetchInterval:30000});
  const user=useQuery({queryKey:['session-user-id'],queryFn:currentUserId});
  const list=projects.data||[];
  const project=list.find(p=>p.id===params.get('project'))||list[0];
  const delivery=project?.code==='SERVICE_ASSURANCE';
  const supported=delivery||project?.code==='SERVICE_DELIVERY';
- const records=useQuery({
-  queryKey:delivery?['delivery-orders',project?.id]:['/service-assurance',user.data,project?.id],
-  queryFn:()=>api<Array<{work_date?:string;date?:string}>>(delivery?`/service-delivery/workflow?project_id=${project?.id}`:`/service-assurance?project_id=${project?.id}`),
-  enabled:!!project&&!!user.data&&supported,staleTime:15_000
+ const availableMonths=useRecordMonths(
+  `${delivery?'/service-delivery/workflow':'/service-assurance'}?mode=months&project_id=${project?.id??''}`,
+  !!project&&!!user.data&&supported);
+ const months=availableMonths.data??[];
+ const requestedMonth=params.get('month');
+ const month=requestedMonth??months[0]??'';
+ const waitingForMonths=supported&&requestedMonth===null&&availableMonths.isPending;
+ const configuredMonths=useRecordMonths(`/sheet-configurations?mode=months&project_id=${project?.id??''}`,!!project&&supported);
+ const columns=useQuery({
+  queryKey:['sheet-configuration-grid',project?.id,month],enabled:!!project&&supported&&!!month,staleTime:30_000,
+  queryFn:({signal})=>api<SyncColumn[]>(monthPath(`/sheet-configurations?mode=grid&project_id=${project?.id}`,month),{signal})
  });
- const months=recordMonths((records.data||[]).map(r=>delivery?r.work_date:r.date));
- const month=params.get('month')??months[0]??'';
- const options=[...months,...(configs.data||[]).filter(c=>c.project_id===project?.id).map(c=>c.month_key)];
- const config=configs.data?.find(c=>c.project_id===project?.id&&c.month_key===month);
+ // Fetch the grid's records and optional column configuration together.
+ const records=useQuery({
+  queryKey:delivery?['delivery-orders',project?.id,month]:['/service-assurance',user.data,project?.id,month],
+  enabled:!!project&&!!user.data&&supported&&!waitingForMonths&&(requestedMonth!==null||availableMonths.isSuccess),
+  queryFn:({signal})=>api(monthPath(`${delivery?'/service-delivery/workflow':'/service-assurance'}?project_id=${project?.id}`,month),{signal}),
+  staleTime:15_000
+ });
+ const options=[...months,...(configuredMonths.data??[])];
  if(projects.isPending||user.isPending)return <LoadingState message="Loading projects…"/>;
  if(projects.error||user.error)return <p role="alert">{projects.error?.message||user.error?.message}</p>;
  return <div className="space-y-4"><h1 className="text-h2 font-semibold">Projects</h1>
@@ -38,10 +48,10 @@ export default function ControllerProjects(){
  {list.map(p=><button key={p.id} role="tab" aria-selected={p.id===project?.id} onClick={()=>{setParams({project:p.id});}} className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm sm:px-4 ${p.id===project?.id?'bg-primary-600 text-white':'bg-neutral-100 dark:bg-neutral-800'}`}>{p.name}</button>)}
  </div>
  <div className="flex flex-wrap items-end gap-3">
- {(!supported||!records.isPending)&&<RecordMonthSelect months={options} value={month} onChange={month=>setParams({project:project?.id||'',month})}/>}
+ {!waitingForMonths&&<RecordMonthSelect months={options} value={month} onChange={month=>setParams({project:project?.id||'',month})}/>}
  {delivery&&project&&user.data&&<TechnicianResponses key={project.id} projectId={project.id} userId={user.data}/>}
  </div>
- {configs.error&&<p role="alert">Sheet configuration unavailable: {configs.error.message}</p>}
- {supported&&records.isPending?<LoadingState message="Loading records…"/>:records.error?<p role="alert">{records.error.message}</p>:!project?<Card>No projects configured.</Card>:project.code==='SERVICE_ASSURANCE'?<DeliverySpreadsheet key={`${user.data}:${project.id}:${month}:${JSON.stringify(config?.columns)}`} projectId={project.id} userId={user.data!} month={month} columns={config?.columns}/>:project.code==='SERVICE_DELIVERY'?<AssuranceSpreadsheet key={`${user.data}:${project.id}:${month}:${JSON.stringify(config?.columns)}`} projectId={project.id} userId={user.data!} month={month} columns={config?.columns} serviceAssurance/>:<Card title={project.name}>This project workflow is not available yet.</Card>}
+ {(configuredMonths.error||columns.error)&&<p role="alert">Sheet configuration unavailable: {configuredMonths.error?.message||columns.error?.message}</p>}
+ {(waitingForMonths||(supported&&!!month&&columns.isPending))?<LoadingState message="Loading record months…"/>:supported&&availableMonths.error&&requestedMonth===null?<p role="alert">{availableMonths.error.message}</p>:supported&&records.isPending?<LoadingState message="Loading records…"/>:supported&&records.error?<p role="alert">{records.error.message}</p>:!project?<Card>No projects configured.</Card>:project.code==='SERVICE_ASSURANCE'?<DeliverySpreadsheet key={`${user.data}:${project.id}:${month}:${JSON.stringify(columns.data)}`} projectId={project.id} userId={user.data!} month={month} columns={columns.data}/>:project.code==='SERVICE_DELIVERY'?<AssuranceSpreadsheet key={`${user.data}:${project.id}:${month}:${JSON.stringify(columns.data)}`} projectId={project.id} userId={user.data!} month={month} columns={columns.data} serviceAssurance/>:<Card title={project.name}>This project workflow is not available yet.</Card>}
  </div>;
 }

@@ -14,7 +14,7 @@ type Project={id:string;name:string;code:string};
 type Material={id:string;item_code:string;name:string;unit:string;opening:number;received:number;used:number;faulty:number;remaining:number};
 type Entry={id:string;item_code:string;name:string;unit:string;kind:string;quantity:number;date:string;reference:string};
 type RequestEntry={id:string;created_at:string;technician:string;project:string;item_code:string;name:string;unit:string;quantity:number;reference:string};
-type InventoryData={rows:Material[];history:Entry[];requestHistory?:RequestEntry[]};
+type InventoryData={rows:Material[]};
 const field='block w-full rounded-lg border border-neutral-300 bg-white p-2 text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100';
 const number=(value:number)=>value.toLocaleString(undefined,{maximumFractionDigits:4});
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
@@ -34,11 +34,17 @@ export default function Inventory(){
 function ProjectInventory({project,historyOpen,onCloseHistory}:{project:Project;historyOpen:boolean;onCloseHistory:()=>void}){
  const client=useQueryClient();
  const [month,setMonth]=useState(today().slice(0,7)),[search,setSearch]=useState('');
+ const [stockOpen,setStockOpen]=useState(false);
  const [exporting,setExporting]=useState(false),[exportError,setExportError]=useState('');
  const [mode,setMode]=useState<'entry'|'material'|'adjustment'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
  const [form,setForm]=useState({material_id:'',kind:'received',date:today(),quantity:'',reference:'',name:'',unit:'',item_code:''});
  const mutation=useRef(''),saving=useRef(false);
- const query=useQuery({queryKey:['material-inventory',project.id,month],queryFn:()=>api<InventoryData>(`/material-inventory/${project.id}?month=${month}`),enabled:!!month,refetchInterval:30000});
+ const path=`/material-inventory/${project.id}?month=${month}`;
+ const query=useQuery({queryKey:['material-inventory',project.id,month],queryFn:({signal})=>api<InventoryData>(path+'&mode=balances',{signal}),enabled:!!month,refetchInterval:30000});
+ const stockHistory=useQuery({queryKey:['material-inventory',project.id,month,'stock-history'],
+  queryFn:({signal})=>api<Entry[]>(path+'&mode=stock-history',{signal}),enabled:!!month&&stockOpen,refetchInterval:30000});
+ const requestHistory=useQuery({queryKey:['material-inventory',project.id,month,'request-history'],
+  queryFn:({signal})=>api<RequestEntry[]>(path+'&mode=request-history',{signal}),enabled:!!month&&historyOpen,refetchInterval:30000});
  const rows=query.data?.rows||[],selected=rows.find(r=>r.id===form.material_id);
  const filtered=rows.filter(r=>`${r.item_code} ${r.name}`.toLowerCase().includes(search.toLowerCase()));
  const open=(next:'entry'|'material'|'adjustment',item?:Material)=>{
@@ -59,7 +65,7 @@ function ProjectInventory({project,historyOpen,onCloseHistory}:{project:Project;
  async function downloadInventory(){
   if(exporting)return;setExporting(true);setExportError('');
   try{
-   const [{exportInventory},data]=await Promise.all([import('@/lib/inventory-export'),api<InventoryData>(`/material-inventory/${project.id}?month=${month}`)]);
+   const [{exportInventory},data]=await Promise.all([import('@/lib/inventory-export'),api<InventoryData>(path+'&mode=balances')]);
    const bytes=exportInventory(month,data.rows,project.name);
    const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
    const link=document.createElement('a');link.href=url;link.download=`${project.name.replace(/[\/:*?"<>|]/g,'_')} Material Consumption Report ${month}.xlsx`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -72,8 +78,8 @@ function ProjectInventory({project,historyOpen,onCloseHistory}:{project:Project;
  {exportError&&<p role="alert" className="text-red-600">{exportError}</p>}
  {success&&<p role="status" className="text-emerald-700 dark:text-emerald-300">{success}</p>}
  {query.error?<div role="alert"><p>{query.error.message}</p><Button variant="outline" onClick={()=>query.refetch()}>Retry</Button></div>:<><Table columns={columns} data={filtered} rowKey="id" isLoading={query.isPending} emptyMessage="No materials match your search."/><p className="text-sm text-neutral-500">{filtered.length} of {rows.length} materials · Quantities are shown in each material’s unit.</p></>}
- <details className="rounded-xl border p-4 dark:border-neutral-700"><summary className="cursor-pointer font-medium">Stock history for {month}</summary><p className="my-3 text-sm text-neutral-500">Latest 100 entries in this month</p><Table columns={[{key:'date',label:'Date'},{key:'name',label:'Material',render:(_v:unknown,row:Entry)=>inventoryItemLabel(row)},{key:'kind',label:'Entry'},{key:'quantity',label:'Quantity',render:number},{key:'unit',label:'Unit',render:v=>v||'Not specified'},{key:'reference',label:'Reference / note'}]} data={query.data?.history||[]} rowKey="id" emptyMessage="No stock entries for this month."/></details>
- <Modal isOpen={historyOpen} onClose={onCloseHistory} title={`Request history for ${month}`} size="xl"><p className="my-3 text-sm text-neutral-500">Latest 100 requested items · Times shown in Bahrain time · Updates every 30 seconds</p><Table columns={[{key:'created_at',label:'Requested at',render:v=>new Date(v).toLocaleString('en-GB',{timeZone:'Asia/Bahrain'})},{key:'technician',label:'Technician'},{key:'project',label:'Project'},{key:'name',label:'Inventory item',render:(_v:unknown,row:RequestEntry)=>inventoryItemLabel(row)},{key:'quantity',label:'Quantity / length',render:number},{key:'unit',label:'Unit',render:v=>v||'Not specified'},{key:'reference',label:'Request',render:v=>String(v).replace('inventory-request:','')}]} data={query.data?.requestHistory||[]} rowKey="id" isLoading={query.isPending} emptyMessage="No inventory requests for this month."/>{query.error&&<p role="alert" className="mt-3 text-red-600">{query.error.message}</p>}</Modal>
+ <details className="rounded-xl border p-4 dark:border-neutral-700" onToggle={event=>setStockOpen(event.currentTarget.open)}><summary className="cursor-pointer font-medium">Stock history for {month}</summary><p className="my-3 text-sm text-neutral-500">Latest 100 entries in this month</p><Table columns={[{key:'date',label:'Date'},{key:'name',label:'Material',render:(_v:unknown,row:Entry)=>inventoryItemLabel(row)},{key:'kind',label:'Entry'},{key:'quantity',label:'Quantity',render:number},{key:'unit',label:'Unit',render:v=>v||'Not specified'},{key:'reference',label:'Reference / note'}]} data={stockHistory.data||[]} rowKey="id" isLoading={stockHistory.isPending} emptyMessage="No stock entries for this month."/>{stockHistory.error&&<p role="alert">{stockHistory.error.message}</p>}</details>
+ <Modal isOpen={historyOpen} onClose={onCloseHistory} title={`Request history for ${month}`} size="xl"><p className="my-3 text-sm text-neutral-500">Latest 100 requested items · Times shown in Bahrain time · Updates every 30 seconds</p><Table columns={[{key:'created_at',label:'Requested at',render:v=>new Date(v).toLocaleString('en-GB',{timeZone:'Asia/Bahrain'})},{key:'technician',label:'Technician'},{key:'project',label:'Project'},{key:'name',label:'Inventory item',render:(_v:unknown,row:RequestEntry)=>inventoryItemLabel(row)},{key:'quantity',label:'Quantity / length',render:number},{key:'unit',label:'Unit',render:v=>v||'Not specified'},{key:'reference',label:'Request',render:v=>String(v).replace('inventory-request:','')}]} data={requestHistory.data||[]} rowKey="id" isLoading={requestHistory.isPending} emptyMessage="No inventory requests for this month."/>{requestHistory.error&&<p role="alert" className="mt-3 text-red-600">{requestHistory.error.message}</p>}</Modal>
  <Modal isOpen={mode!==null} onClose={()=>{if(!busy)setMode(null);}} title={mode==='material'?'New material':mode==='adjustment'?'Edit stock':'Add inventory entry'} size="xl">
  <form onSubmit={save} className="space-y-4">{mode==='adjustment'&&<p className="text-sm text-neutral-500">Enter the amount to add or deduct, not the new total. The correction and reason will be recorded in stock history.</p>}<fieldset disabled={busy} className="space-y-4">
  {mode==='material'?<><label className="block text-sm">Material name<input required maxLength={300} className={field} value={form.name} onChange={e=>change('name',e.target.value)}/></label><label className="block text-sm">Item code (optional)<input maxLength={100} className={field} value={form.item_code} onChange={e=>change('item_code',e.target.value)}/></label><label className="block text-sm">Unit<input required maxLength={40} placeholder="e.g. Meter, piece, box" className={field} value={form.unit} onChange={e=>change('unit',e.target.value)}/></label></>:<>

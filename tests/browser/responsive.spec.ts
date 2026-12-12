@@ -29,7 +29,8 @@ async function fixtures(page: Page, role: string, theme: string) {
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'content-range': '0-0/1' }, body: JSON.stringify(data) });
   });
   await page.route('**/api/**', async route => {
-    const path = new URL(route.request().url()).pathname;
+    const requestUrl = new URL(route.request().url());
+    const path = requestUrl.pathname;
     let data: unknown = [];
     if (path === '/api/projects') data = [project];
     else if(path==='/api/assurance-tickets/grid'&&route.request().method()==='POST'){
@@ -38,6 +39,7 @@ async function fixtures(page: Page, role: string, theme: string) {
     else if (path.includes('/material-inventory/')) data = {rows:[],history:[]};
     else if (/\/equipment\/.*\/meta$/.test(path)) data = {categories:[{category:'Delivery Assurance',count:1},{category:'Huawei',count:1}],years:['2026','2023']};
     else if (path.includes('/equipment/')) data = {rows:[{id:ticketId,category:path.includes('/ont')?'Huawei':'Delivery Assurance',version:1,source_sheet:'2026 Delivery Assurance',source_row:3,source_year:'2026',data:{serial_number:'485754431E9962B3',model:'Huawei',quantity:1,order_number:'2708459'}}],total:1};
+    else if (/assurance-submissions\/(tasks|audit)$/.test(path)&&requestUrl.searchParams.get('mode')==='months') data = ['2026-09'];
     else if (/assurance-submissions\/(tasks|audit)$/.test(path)) data = { rows: [ticket, { ...ticket, id: orderId, ticket_number: 'SA-1002', completed: true, submitted_at: new Date().toISOString(), edit_deadline: new Date(Date.now()+86400000).toISOString(), submission_technician_id: uid }], counts: { completed: 1, pending: 1 }, server_time: new Date().toISOString() };
     else if (path.endsWith('/save')) data = { id: ticketId, technician_id: uid, version: 1, submitted_at: new Date().toISOString(), status: 'submitted' };
     else if (path.includes('/assurance-submissions/')) data = { ticket, submission: null, can_edit: true, server_time: new Date().toISOString(), options: { root_cause: ['Cable'], resolution: ['Repaired'] } };
@@ -335,6 +337,29 @@ for(const mod of ['Control','Meta'])test(`Phase 1 typing autosave and all shortc
  await expect(cell('Mobile')).toHaveValue('0077');
 });
 
+test('Inventory loads balances first and fetches history only when opened',async({page})=>{
+ await fixtures(page,'controller','light');
+ const modes:Array<string|null>=[];
+ await page.route('**/api/material-inventory/*',route=>{
+  const mode=new URL(route.request().url()).searchParams.get('mode');
+  modes.push(mode);
+  if(mode==='balances')return route.fulfill({json:{rows:[{
+   id:ticketId,item_code:'10000276',name:'Outdoor fiber cable',unit:'Meter',
+   opening:100,received:0,used:20,faulty:0,remaining:80
+  }]}});
+  return route.fulfill({json:[]});
+ });
+ await page.goto('/controller/inventory');
+ await expect(page.getByRole('cell',{name:'10000276 - Outdoor fiber cable',exact:true})).toBeVisible();
+ expect(modes).toEqual(['balances']);
+ await page.getByText(/^Stock history for /).click();
+ await expect.poll(()=>modes).toEqual(['balances','stock-history']);
+ await expect(page.getByText('No stock entries for this month.')).toBeVisible();
+ await page.getByRole('button',{name:'Request history',exact:true}).click();
+ await expect.poll(()=>modes).toEqual(['balances','stock-history','request-history']);
+ await expect(page.getByText('No inventory requests for this month.')).toBeVisible();
+});
+
 test('Inventory configuration saves and syncs a sheet for the selected project and month',async({page})=>{
  await fixtures(page,'controller','light');
  await page.setViewportSize({width:375,height:850});
@@ -383,7 +408,7 @@ test('Service Delivery Audit corrects serials and retries a failed material expo
  await page.route('**/api/material-inventory/*',route=>inventoryFails
   ?route.fulfill({status:500,json:{message:'Internal server error'}})
   :route.fulfill({json:{rows:[]}}));
- await page.route('**/api/service-delivery/workflow?*',route=>route.fulfill({json:[{
+ await page.route('**/api/service-delivery/workflow?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.get('mode')==='audit-months'?['2026-12']:[{
   id:ticketId,order,technician:profile.full_name,submitted:true,submission:{id:orderId},response:{E:'New',G:'Home Connect'},
   orderType:'Correct',closeType:'Correct',ontStatus:'Serial not found',poNumber:'',extenders:[],
   issues:serialIssues.includes('nce_sn')?['ONT Lookup Issue: Serial not found']:[],
@@ -431,6 +456,7 @@ test('Service Delivery opens a technician response filtered by date and order nu
  await page.setViewportSize({width:375,height:850});
  await page.route('**/api/service-delivery/workflow?*',route=>{
   const params=new URL(route.request().url()).searchParams;
+  if(params.get('mode')==='months')return route.fulfill({json:['2026-09']});
   if(params.get('mode')==='metadata')return route.fulfill({json:{technicians:[]}});
   if(params.get('mode')!=='responses')return route.fulfill({json:[]});
   const matches=params.get('date')==='2026-12-01'&&params.get('order')==='2910881';
@@ -463,6 +489,7 @@ test('Delivery grid shows one save status and contains wide cells on mobile',asy
  const responseReady=new Promise<void>(resolve=>{finishLoad=resolve;});
  await page.route('**/api/service-delivery/workflow?*',async route=>{
   const params=new URL(route.request().url()).searchParams;
+  if(params.get('mode')==='months')return route.fulfill({json:['2026-09']});
   if(!params.has('mode'))await responseReady;
   return route.fulfill({json:params.has('mode')?{technicians:[]}:[{
    id:ticketId,version:1,work_date:'2026-09-26',ticket_number:'DEL-1001',
@@ -612,12 +639,18 @@ test('Projects and Audit default to the latest month with records and allow olde
   {id:ticketId,version:1,work_date:'2026-01-15T00:00:00.000Z',ticket_number:'JAN-ONLY'},
   {id:orderId,version:1,work_date:'2026-02-05T00:00:00.000Z',ticket_number:'FEB-LATEST'}
  ];
- await page.route('**/api/sheet-configurations',route=>route.fulfill({json:[{project_id:project.id,month_key:'2026-03',columns:[]}]}));
+ await page.route('**/api/sheet-configurations?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.get('mode')==='months'?['2026-03']:[]}));
+ const requests:Array<{mode:string|null;month:string|null}>=[];
  await page.route('**/api/service-delivery/workflow?*',route=>{
-  const mode=new URL(route.request().url()).searchParams.get('mode');
-  return route.fulfill({json:mode==='metadata'?{technicians:[]}:mode==='audit'?orders.map(order=>({id:order.id,order,technician:'',response:{},issues:[],mappingIssues:[],submitted:false,ready:false})):orders});
+  const params=new URL(route.request().url()).searchParams,mode=params.get('mode'),month=params.get('month');
+  if(mode==='months'||mode==='audit-months')return route.fulfill({json:['2026-02','2026-01']});
+  if(mode==='metadata')return route.fulfill({json:{technicians:[]}});
+  requests.push({mode,month});
+  const matching=orders.filter(order=>!month||order.work_date.startsWith(month));
+  return route.fulfill({json:mode==='audit'?matching.map(order=>({id:order.id,order,technician:'',response:{},issues:[],mappingIssues:[],submitted:false,ready:false})):matching});
  });
  for(const screen of ['projects','audit']){
+  requests.length=0;
   await page.goto('/controller/'+screen);
   const month=page.getByRole('combobox',{name:'Month',exact:true});
   await expect(month).toHaveValue('2026-02');
@@ -625,16 +658,17 @@ test('Projects and Audit default to the latest month with records and allow olde
   if(screen==='projects')await expect(table.getByRole('textbox',{name:'Order row 1',exact:true})).toHaveValue('FEB-LATEST');
   else {
    await expect(table.getByRole('row',{name:/FEB-LATEST/})).toBeVisible();
-   const readiness=page.getByRole('region',{name:'Export readiness'});
-   await expect(readiness).toContainText('0 ready');
-   const reason=readiness.getByRole('button',{name:'Not submitted (includes drafts): 1',exact:true});
-   await reason.click();
-   await expect(reason).toHaveAttribute('aria-pressed','true');
-   await readiness.getByRole('button',{name:'Clear reason filter'}).click();
+   await expect(page.getByRole('region',{name:'Export Issues'})).toContainText('0 ready');
  }
+  expect(requests.map(request=>request.month)).toEqual(['2026-02']);
   await month.selectOption('2026-01');
   if(screen==='projects')await expect(table.getByRole('textbox',{name:'Order row 1',exact:true})).toHaveValue('JAN-ONLY');
   else await expect(table.getByRole('row',{name:/JAN-ONLY/})).toBeVisible();
+  expect(requests.map(request=>request.month)).toEqual(['2026-02','2026-01']);
+  await month.selectOption('');
+  if(screen==='projects')await expect(table.getByRole('textbox',{name:'Order row 2',exact:true})).toHaveValue('JAN-ONLY');
+  else await expect(table.getByRole('row',{name:/FEB-LATEST/})).toBeVisible();
+  expect(requests.map(request=>request.month)).toEqual(['2026-02','2026-01','']);
  }
 });
 
@@ -644,7 +678,7 @@ test('Service Assurance Projects uses the shared grid layout, filters and sortab
  await page.route('**/api/projects',route=>route.fulfill({json:[{...project,code:'SERVICE_DELIVERY',name:'Service Assurance'}]}));
  const fields=[{key:'date',label:'Date',storage:'date',type:'text',excelColumn:'A'},{key:'ticket_number',label:'Ticket No',storage:'ticket_number',type:'text',excelColumn:'B'},{key:'status',label:'Status',storage:'status',type:'text',excelColumn:'C'}];
  await page.route('**/api/service-assurance/**',route=>route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/metadata')?{fields,technicians:[]}:[]}));
- await page.route('**/api/service-assurance?*',route=>route.fulfill({json:[
+ await page.route('**/api/service-assurance?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.get('mode')==='months'?['2026-09']:[
   {id:ticketId,version:1,date:'2026-09-10',ticket_number:'SA-101',status:'Open'},
   {id:orderId,version:1,date:'2026-09-20',ticket_number:'SA-102',status:'Resolved'}
  ]}));
@@ -665,9 +699,9 @@ test.describe('touch layouts',()=>{
  test.use({hasTouch:true,isMobile:true,viewport:{width:320,height:720}});
  test('controller Projects uses the full phone width and tapping a grid cell opens editing',async({page})=>{
   await fixtures(page,'controller','light');
-  await page.route('**/api/service-delivery/workflow?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.has('mode')?{technicians:[]}:[
+  await page.route('**/api/service-delivery/workflow?*',route=>{const mode=new URL(route.request().url()).searchParams.get('mode');return route.fulfill({json:mode==='months'?['2026-09']:mode==='metadata'?{technicians:[]}:[
    {id:ticketId,version:1,work_date:'2026-09-26',ticket_number:'DEL-1001'}
-  ]}));
+  ]});});
   await page.goto('/controller/projects');
   const grid=page.getByRole('region',{name:'Service Delivery',exact:true});
   await expect(grid.getByText('Swipe to see more columns. Tap a cell to edit.')).toBeVisible();
@@ -684,7 +718,7 @@ test.describe('touch layouts',()=>{
  test('technicians can use task cards, forms and inventory on a 320px phone',async({page})=>{
   await fixtures(page,'technician','light');
   await page.route('**/api/projects',route=>route.fulfill({json:[{...project,code:'SERVICE_DELIVERY',name:'Service Assurance'}]}));
-  await page.route('**/api/service-assurance/tasks',route=>route.fulfill({json:[{id:ticketId,date:'2026-09-26',ticket_number:'SA-1001',team_name:'Test Technician',old_serial:'OLD123',new_serial:'NEW123',submitted_at:null}]}));
+  await page.route('**/api/service-assurance/tasks?*',route=>route.fulfill({json:new URL(route.request().url()).searchParams.get('mode')==='months'?['2026-09']:[{id:ticketId,date:'2026-09-26',ticket_number:'SA-1001',team_name:'Test Technician',old_serial:'OLD123',new_serial:'NEW123',submitted_at:null}]}));
   await page.route('**/api/service-assurance/responses/*',route=>route.fulfill({json:{id:ticketId,version:1,response_version:0,values:{},submitted_at:null}}));
   await page.route('**/api/service-delivery/workflow/*',route=>route.fulfill({json:{ticket:{ticket_number:'DEL-1001'},values:{B:profile.email,C:profile.full_name,D:'DEL-1001'},can_edit:true}}));
   await page.goto('/technician/projects');

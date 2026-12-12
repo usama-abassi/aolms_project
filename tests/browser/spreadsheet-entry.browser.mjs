@@ -31,7 +31,8 @@ try{
      const record=assurance?{id:b.id,project_id:project,version:(b.base_version||0)+1,...b.values,spreadsheet_fields:{}}:{id:b.id,version:(b.base_version||0)+1,spreadsheet_fields:{delivery:b.values}};
      records=[...records.filter(r=>r.id!==b.id),record];
      result=assurance?{record,draft:{id:b.id,raw_values:b.values,record_version:record.version,version:1,state:'record',errors:{}}}:record;
-    }else if(path.endsWith('/metadata')||u.searchParams.get('mode')==='metadata')result={fields:serviceAssuranceFields,technicians:[{id:uid,full_name:'Test Technician'}]};
+    }else if(u.searchParams.get('mode')==='months')result=[];
+    else if(path.endsWith('/metadata')||u.searchParams.get('mode')==='metadata')result={fields:serviceAssuranceFields,technicians:[{id:uid,full_name:'Test Technician'}]};
     else if(path.endsWith('/grid'))result=[];
     else result=records;
    }

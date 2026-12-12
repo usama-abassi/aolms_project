@@ -5,6 +5,7 @@ import {useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Lock} from 'lucide-react';
 import {api,type Field,type Ticket} from '../../assurance/api';
+import {monthPath} from '../../assurance/useRecordMonths';
 import {Button} from '../../../components/Button';
 import {Modal} from '../../../components/Modal';
 import {GridSaveStatus} from './GridSaveStatus';
@@ -21,7 +22,7 @@ import {gridDate,protectedGridFields} from '@/lib/services/assurance-tickets/gri
 export default function AssuranceSpreadsheet({projectId,userId,serviceAssurance=false,month='',columns}:{projectId:string;userId:string;serviceAssurance?:boolean;month?:string;columns?:SyncColumn[]}){
  const base=serviceAssurance?'/service-assurance':'/assurance-tickets';
  const meta=useQuery({queryKey:serviceAssurance?[base,'metadata',userId]:['assurance-metadata',userId],queryFn:()=>api<{fields:Field[];technicians:Array<{id:string;full_name:string}>}>(`${base}/metadata`)});
- const records=useQuery({queryKey:serviceAssurance?[base,userId,projectId]:['assurance-tickets',userId,projectId],staleTime:15_000,queryFn:()=>api<Ticket[]>(`${base}?project_id=${projectId}`)});
+ const records=useQuery({queryKey:serviceAssurance?[base,userId,projectId,month]:['assurance-tickets',userId,projectId],staleTime:15_000,queryFn:({signal})=>api<Ticket[]>(serviceAssurance?monthPath(`${base}?project_id=${projectId}`,month):`${base}?project_id=${projectId}`,{signal})});
  const drafts=useQuery({queryKey:serviceAssurance?[base,'grid-drafts',userId,projectId]:['delivery-grid-drafts',userId,projectId],queryFn:()=>api<ServerDraft[]>(`${base}/grid?project_id=${projectId}`)});
  const [refreshKey,setRefreshKey]=useState(0);
  if(meta.isPending||records.isPending||drafts.isPending)return <LoadingState message={'Loading '+(serviceAssurance?'Service Assurance':'Service Delivery')+"…"}/>;

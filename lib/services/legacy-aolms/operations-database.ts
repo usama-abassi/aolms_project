@@ -7,9 +7,26 @@ export const str=(data:any,...keys:string[]):string=>{
 };
 export const day=(value:any):string=>value instanceof Date?value.toISOString().slice(0,10):String(value||'').slice(0,10);
 
+const historicalOrder=`coalesce(nullif(btrim(data->>'order number'),''),nullif(btrim(data->>'order no'),''),nullif(btrim(data->>'order'),''))`;
 export class OperationsDatabase {
  constructor(readonly db:DataSource) {}
- async history(dataset:string):Promise<any[]> {return this.db.query('SELECT data,reference,work_date,source_sheet FROM operations_history WHERE dataset=$1 ORDER BY work_date DESC NULLS LAST,id DESC',[dataset]);}
+ async history(dataset:string,date?:string,orderNumbers?:string[]):Promise<any[]>{
+  return this.db.query(`SELECT data,reference,work_date,source_sheet FROM operations_history WHERE dataset=$1
+   AND ($2::text IS NULL OR work_date::text=$2) AND ($3::text[] IS NULL OR ${historicalOrder}=ANY($3))
+   ORDER BY work_date DESC NULLS LAST,id DESC`,[dataset,date||null,orderNumbers??null]);
+ }
+ async deliveryDates(){
+  return this.db.query(`SELECT o.work_date::text AS date,count(*)::int AS count FROM orders o
+   LEFT JOIN delivery_submissions s ON s.order_id=o.id AND s.status IN ('submitted','locked')
+   WHERE lower(btrim(o.action::text))='delivered' GROUP BY o.work_date ORDER BY o.work_date DESC NULLS LAST`);
+ }
+ async deliveryResponseCount(){
+  const [row]=await this.db.query(`SELECT (
+   (SELECT count(*) FROM operations_history WHERE dataset='response' AND ${historicalOrder} IS NOT NULL)
+   +(SELECT count(*) FROM delivery_submissions s JOIN orders o ON o.id=s.order_id WHERE s.status IN ('submitted','locked'))
+  )::int AS count`);
+  return row.count as number;
+ }
  async inventory(serialNumbers?:string[],orderNumbers?:string[]) {
   // Current editable database entries override older imported reference inventories.
   const ontRows:any[]=await this.db.query("SELECT * FROM (SELECT serial_number,po_number,model,source_sheet,0 priority,updated_at FROM ont_inventory UNION ALL SELECT data->>'serial_number',data->>'po_number',data->>'model',category,1,updated_at FROM equipment_records WHERE kind='ont') inventory WHERE ($1::text[] IS NULL OR upper(trim(serial_number))=ANY($1)) ORDER BY priority,updated_at",[serialNumbers?.map(s=>s.trim().toUpperCase())??null]);
@@ -18,8 +35,8 @@ export class OperationsDatabase {
   const cpeRows:any[]=await this.db.query("SELECT * FROM (SELECT order_number,serial_number FROM cpe_inventory UNION ALL SELECT data->>'order_number',data->>'serial_number' FROM equipment_records WHERE kind='cpe') inventory WHERE ($1::text[] IS NULL OR trim(order_number)=ANY($1))",[orderNumbers??null]);
   return {ont,cpeOrders:new Map<string,boolean>(cpeRows.filter(r=>r.order_number).map(r=>[String(r.order_number).trim(),true])),cpeSerials:new Set<string>(cpeRows.filter(r=>r.serial_number).map(r=>String(r.serial_number).trim().toUpperCase()))};
  }
- async delivery(projectId?:string) {
-  const rows:any[]=await this.db.query(`SELECT o.*,to_jsonb(s) AS submission FROM orders o LEFT JOIN delivery_submissions s ON s.order_id=o.id AND s.status IN ('submitted','locked') WHERE ($1::uuid IS NULL OR o.project_id=$1) ORDER BY o.work_date DESC NULLS LAST,o.id`,[projectId??null]);
+ async delivery(projectId?:string,date?:string,deliveredOnly=false) {
+  const rows:any[]=await this.db.query(`SELECT o.*,to_jsonb(s) AS submission FROM orders o LEFT JOIN delivery_submissions s ON s.order_id=o.id AND s.status IN ('submitted','locked') WHERE ($1::uuid IS NULL OR o.project_id=$1) AND ($2::text IS NULL OR o.work_date::text=$2) AND (NOT $3::boolean OR lower(btrim(o.action::text))='delivered') ORDER BY o.work_date DESC NULLS LAST,o.id`,[projectId??null,date||null,deliveredOnly]);
   return rows.map(o=>{const d=o.legacy_data||{},s=o.submission||{};return {date:day(o.work_date),team:str(o,'team'),exchange:str(o,'exchange'),orderNumber:str(o,'order_number'),contact:str(o,'contact'),lo:str(o,'lo'),serviceIdentifier:str(o,'service_identifier'),orderType:str(o,'order_type'),connectionType:str(o,'connection_type'),lineDescription1:str(d,'line description 1'),lineDescription2:str(d,'line description 2'),lineDescription3:str(d,'line description 3'),lineDescription4:str(d,'line description 4'),fttrType:str(o,'fttr_type'),actioned:str(o,'action'),nceSN:str(s,'nce_sn')||str(d,'nce sn'),mimsSN:str(s,'mims_sn')||str(d,'mims sn'),ap1SN:str(s,'ap1_sn')||str(d,'ap1','ap1 sn'),ap2SN:str(s,'ap2_sn')||str(d,'ap2','ap2 sn'),package:str(o,'package'),block:str(o,'block'),road:str(o,'road'),build:str(o,'building'),flat:str(o,'flat'),slot:str(o,'slot'),controller:str(d,'controller')};});
  }
  async assuranceAudit(projectId:string) {
@@ -37,10 +54,10 @@ export class OperationsDatabase {
    fttrOrderType:str(t.submission,'response_order_type'),connectionType:str(t.submission,'response_connection_type'),packageName:str(t,'package'),ontSerialNumber:str(t.submission,'new_cpe_sn')}));
   return {records,responses};
  }
- async responses(projectId?:string,includeHistory=true) {
-  const history=includeHistory?(await this.history('response')).reverse():[];
+ async responses(projectId?:string,includeHistory=true,orderNumbers?:string[]) {
+  const history=includeHistory?(await this.history('response',undefined,orderNumbers)).reverse():[];
   const imported=history.map(r=>{const d=r.data;return {timestamp:day(r.work_date),teamName:str(d,'team name'),orderNumber:str(d,'order number','order no','order'),fttrOrderType:str(d,'fttr order type','order type'),packageName:str(d,'package name','package'),connectionType:str(d,'connection type'),ontSerialNumber:str(d,'ont serial number','fttr master ont serial number','serial number')}}).filter(r=>r.orderNumber);
-  const live:any[]=await this.db.query(`SELECT o.order_number,s.response_order_type,o.package,s.response_connection_type,o.team,s.nce_sn,s.submitted_at FROM delivery_submissions s JOIN orders o ON o.id=s.order_id WHERE s.status IN ('submitted','locked') AND ($1::uuid IS NULL OR o.project_id=$1) ORDER BY s.submitted_at,s.id`,[projectId??null]);
+  const live:any[]=await this.db.query(`SELECT o.order_number,s.response_order_type,o.package,s.response_connection_type,o.team,s.nce_sn,s.submitted_at FROM delivery_submissions s JOIN orders o ON o.id=s.order_id WHERE s.status IN ('submitted','locked') AND ($1::uuid IS NULL OR o.project_id=$1) AND ($2::text[] IS NULL OR btrim(o.order_number::text)=ANY($2)) ORDER BY s.submitted_at,s.id`,[projectId??null,orderNumbers??null]);
   return [...imported,...live.map(r=>({timestamp:day(r.submitted_at),teamName:str(r,'team'),orderNumber:str(r,'order_number'),fttrOrderType:str(r,'response_order_type'),packageName:str(r,'package'),connectionType:str(r,'response_connection_type'),ontSerialNumber:str(r,'nce_sn')}))];
  }
 }

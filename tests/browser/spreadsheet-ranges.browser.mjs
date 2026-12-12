@@ -35,7 +35,8 @@ try{
      rows=rows.some(r=>r.id===row.id)?rows.map(r=>r.id===row.id?row:r):[...rows,row]
      const saved=record(row)
      result=assurance?{record:saved,draft:{id:body.id,raw_values:body.values,record_version:row.version,version:1,state:'record',errors:{}}}:saved
-    }else if(path.endsWith('/metadata')||url.searchParams.get('mode')==='metadata')result={fields,technicians:[{id:uid,full_name:'Test Technician'}]}
+    }else if(url.searchParams.get('mode')==='months')result=[];
+    else if(path.endsWith('/metadata')||url.searchParams.get('mode')==='metadata')result={fields,technicians:[{id:uid,full_name:'Test Technician'}]}
     else if(path.endsWith('/grid'))result=[]
     else result=rows.map(record)
    }

@@ -18,11 +18,12 @@ const timestamp=(value:string|null)=>value?new Date(value).toLocaleString():'—
 const monthLabel=(value:string)=>{const [year,month]=value.split('-').map(Number);return new Intl.DateTimeFormat('en',{month:'short',year:'numeric'}).format(new Date(year,month-1,1));};
 
 export default function Configuration(){
- const configs=useQuery({queryKey:['sheet-configurations'],queryFn:()=>api<Config[]>('/sheet-configurations'),refetchInterval:30000});
  const projects=useQuery({queryKey:['projects'],queryFn:()=>api<Array<{id:string;name:string;code:string}>>('/projects')});
  const [selected,setSelected]=useState(()=>typeof window!=='undefined'&&new URLSearchParams(window.location.search).has('google')?'google-account':''),[form,setForm]=useState<Form>(blank),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const special=['google-account','ont-inventory','inventory'].includes(selected)?selected:'';
  const project=special?undefined:projects.data?.find(p=>p.id===selected)||projects.data?.[0];
+ const configs=useQuery({queryKey:['sheet-configurations','settings',project?.id],enabled:!!project,
+  queryFn:({signal})=>api<Config[]>(`/sheet-configurations?mode=settings&project_id=${project?.id}`,{signal}),refetchInterval:30000});
  const tabs=[...(projects.data||[]),{id:'inventory',name:'Inventory'},{id:'ont-inventory',name:'ONT Inventory Sync'},{id:'google-account',name:'Google Account'}];
  const activeId=special||project?.id||'google-account';
  const monthly=(configs.data||[]).filter(c=>c.project_id===project?.id).sort((a,b)=>b.month_key.localeCompare(a.month_key));

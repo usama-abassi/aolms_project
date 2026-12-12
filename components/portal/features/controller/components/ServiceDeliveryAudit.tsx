@@ -5,6 +5,7 @@ import {useQuery,useQueryClient} from '@tanstack/react-query';
 import RecordMonthSelect from '../../assurance/RecordMonthSelect';
 import {recordMonths,inRecordMonth} from '../../assurance/record-months';
 import {api} from '../../assurance/api';
+import {monthPath,useRecordMonths} from '../../assurance/useRecordMonths';
 import type {DeliveryStockRow} from '@/lib/services/service-delivery/export';
 import {auditSerialLabels,deliveryRow,deliveryTemplate,type AuditOrder,type AuditSerialField} from '@/lib/services/service-delivery/model';
 import {Button} from '../../../components/Button';
@@ -18,15 +19,18 @@ const reasonLabel=(reason:string)=>({
 }[reason]??reason);
 export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
  const client=useQueryClient();
- const query=useQuery({queryKey:['delivery-audit',projectId],queryFn:()=>api<AuditOrder[]>(`/service-delivery/workflow?mode=audit&project_id=${projectId}`),refetchInterval:15000});
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[preview,setPreview]=useState(false),[page,setPage]=useState(0),[edit,setEdit]=useState<{row:AuditOrder;field?:AuditSerialField}|null>(null),[history,setHistory]=useState<string|null>(null),[error,setError]=useState('');
  const [exporting,setExporting]=useState<'material'|'cpe'|null>(null);
  const [downloads,setDownloads]=useState<Array<{url:string;name:string}>>([]);
  useEffect(()=>()=>{for(const file of downloads)URL.revokeObjectURL(file.url);},[downloads]);
  const [blocker,setBlocker]=useState('');
  const [selectedMonth,setSelectedMonth]=useState<string|null>(null);
- const months=recordMonths((query.data||[]).map(r=>r.order.work_date));
+ const availableMonths=useRecordMonths(`/service-delivery/workflow?mode=audit-months&project_id=${projectId}`);
+ const months=availableMonths.data??[];
  const month=selectedMonth??months[0]??'';
+ const path=monthPath(`/service-delivery/workflow?mode=audit&project_id=${projectId}`,month);
+ const query=useQuery({queryKey:['delivery-audit',projectId,month],enabled:availableMonths.isSuccess||selectedMonth!==null,
+  queryFn:({signal})=>api<AuditOrder[]>(path,{signal}),refetchInterval:15000});
  const monthRows=(query.data||[]).filter(r=>inRecordMonth(r.order.work_date,month));
  const monthFilter=<RecordMonthSelect months={months} value={month} onChange={value=>{setSelectedMonth(value);setBlocker('');setFrom('');setTo('');setPage(0);}}/>;
  const scope=monthRows.filter(r=>(!from||r.order.work_date.slice(0,10)>=from)&&(!to||r.order.work_date.slice(0,10)<=to)&&[r.order.ticket_number,r.technician,...Object.values(r.order)].some(v=>v.toLowerCase().includes(search.toLowerCase())));
@@ -44,7 +48,7 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
   if(exporting)return;
   setExporting(kind);setError('');setDownloads([]);
   try{
-   const fresh=await api<AuditOrder[]>(`/service-delivery/workflow?mode=audit&project_id=${projectId}`);
+   const fresh=await api<AuditOrder[]>(path);
    const selected=new Set(rows.map(r=>r.id)),valid=fresh.filter(r=>selected.has(r.id)&&r.ready);
    if(!valid.length)throw new Error('No records in this selection are ready for export. Resolve the listed issues first.');
    const exportMonths=recordMonths(valid.map(r=>r.order.work_date));
@@ -58,7 +62,7 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
      import('@/lib/services/service-delivery/export'),
      Promise.all(exportMonths.map(async month=>{
       try{
-       const {rows}=await api<{rows:DeliveryStockRow[]}>(`/material-inventory/${projectId}?month=${month}`);
+       const {rows}=await api<{rows:DeliveryStockRow[]}>(`/material-inventory/${projectId}?month=${month}&mode=balances`);
        return {month,rows};
       }catch(error){
        throw new Error(`Could not load inventory for ${month}. ${(error as Error).message}`);
@@ -80,7 +84,7 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
   }catch(e){setError((e as Error).message);}finally{setExporting(null);}
  }
 
- return <div className="space-y-4"><h2 className="text-xl font-semibold">Service Delivery Audit</h2><div className="flex flex-wrap gap-2">{!query.isPending&&monthFilter}<input aria-label="Search audit" placeholder="Search orders" className="rounded border bg-transparent p-2" value={search} onChange={e=>setSearch(e.target.value)}/><label>From <input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To <input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><Button variant="outline" onClick={()=>{setSelectedMonth(null);setBlocker('');setFilter('all');setSearch('');setFrom('');setTo('');setPage(0);}}>Clear filters</Button><Button variant="outline" onClick={()=>void query.refetch()}>Refresh</Button></div>
+ return <div className="space-y-4"><h2 className="text-xl font-semibold">Service Delivery Audit</h2><div className="flex flex-wrap gap-2">{availableMonths.isSuccess&&monthFilter}<input aria-label="Search audit" placeholder="Search orders" className="rounded border bg-transparent p-2" value={search} onChange={e=>setSearch(e.target.value)}/><label>From <input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To <input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><Button variant="outline" onClick={()=>{setSelectedMonth(null);setBlocker('');setFilter('all');setSearch('');setFrom('');setTo('');setPage(0);}}>Clear filters</Button><Button variant="outline" onClick={()=>void query.refetch()}>Refresh</Button></div>
  <div className="flex flex-wrap gap-3">{[['all','Total Orders',scope.length],['submitted','Submitted',scope.filter(r=>r.submitted).length],['pending','Not Submitted',scope.filter(r=>!r.submitted).length]].map(([key,label,count])=><button key={key} aria-pressed={filter===key} onClick={()=>{setFilter(String(key));setPage(0);}} className={`rounded border p-4 ${filter===key?'bg-primary-600 text-white':''}`}><span className="block">{label}</span><strong className="text-2xl">{count}</strong></button>)}</div>
  <div className="flex gap-3"><Button variant="outline" onClick={()=>setPreview(!preview)}>{preview?'Back to Audit':'Delivery preview'}</Button><Button onClick={()=>void download('material')} isLoading={exporting==='material'} disabled={!!exporting||!rows.some(r=>r.ready)}>Export ready records ({rows.filter(r=>r.ready).length})</Button><Button variant="outline" onClick={()=>void download('cpe')} isLoading={exporting==='cpe'} disabled={!!exporting||!rows.some(r=>r.ready)}>Export CPE Database</Button></div>
  {error&&<p role="alert">{error}</p>}
@@ -98,7 +102,7 @@ export default function ServiceDeliveryAudit({projectId}:{projectId:string}){
   </div>
  </>}
  </section>}
- {query.error&&<p role="alert">{query.error.message}</p>}{query.isPending?<LoadingState message="Loading audit…"/>:<div className="max-h-[65vh] overflow-auto"><table className="w-full border-collapse text-sm"><thead className="sticky top-0 bg-neutral-100 dark:bg-neutral-800"><tr>{(preview?['Readiness',...deliveryTemplate.headers[3].map((h,i)=>h||`Blank column ${i+1}`)]:['Order / Date','Team / Actioned','Submission','Controller Order Type','Technician Order Type','Order Type validation','Controller Close Type','Technician Close Type','Close Type validation','ONT / PO','Issues / Readiness','Actions']).map((h,i)=><th key={i} className="min-w-40 border p-2 text-left">{h}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id}>{preview?<><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}</td>{deliveryRow(r).map((v,i)=><td key={i} className="border p-2">{String(v)}</td>)}</>:<><td className="border p-2">{r.order.ticket_number}<div>{r.order.work_date.slice(0,10)}</div><details><summary>Controller details</summary>{Object.entries(r.order).map(([k,v])=><div key={k}>{k}: {v}</div>)}</details></td><td className="border p-2">{r.technician}<div>{r.order.actioned}</div></td><td className="border p-2">{r.submitted?'Submitted':'Not Submitted'}<div>{r.submission?.submitted_at?new Date(r.submission.submitted_at).toLocaleString():''}</div></td>{[
+ {(availableMonths.error||query.error)&&<p role="alert">{availableMonths.error?.message||query.error?.message}</p>}{query.isPending&&!availableMonths.error?<LoadingState message="Loading audit…"/>:<div className="max-h-[65vh] overflow-auto"><table className="w-full border-collapse text-sm"><thead className="sticky top-0 bg-neutral-100 dark:bg-neutral-800"><tr>{(preview?['Readiness',...deliveryTemplate.headers[3].map((h,i)=>h||`Blank column ${i+1}`)]:['Order / Date','Team / Actioned','Submission','Controller Order Type','Technician Order Type','Order Type validation','Controller Close Type','Technician Close Type','Close Type validation','ONT / PO','Issues / Readiness','Actions']).map((h,i)=><th key={i} className="min-w-40 border p-2 text-left">{h}</th>)}</tr></thead><tbody>{visible.map(r=><tr key={r.id}>{preview?<><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}</td>{deliveryRow(r).map((v,i)=><td key={i} className="border p-2">{String(v)}</td>)}</>:<><td className="border p-2">{r.order.ticket_number}<div>{r.order.work_date.slice(0,10)}</div><details><summary>Controller details</summary>{Object.entries(r.order).map(([k,v])=><div key={k}>{k}: {v}</div>)}</details></td><td className="border p-2">{r.technician}<div>{r.order.actioned}</div></td><td className="border p-2">{r.submitted?'Submitted':'Not Submitted'}<div>{r.submission?.submitted_at?new Date(r.submission.submitted_at).toLocaleString():''}</div></td>{[
  {key:'order-type',values:[r.controllerOrderType??r.order.order_type,r.response.E],result:r.orderType},
  {key:'close-type',values:[r.order.connection_type,r.response.G],result:r.closeType},
 ].map(({key,values,result})=><Fragment key={key}>{values.map((value,index)=><td key={index} className={`border p-2 ${result==='Issue'?'bg-danger-50 font-medium text-danger-800 dark:bg-danger-950 dark:text-danger-300':''}`}>{value||'—'}</td>)}<td className="border p-2">{result}</td></Fragment>)}<td className="border p-2">{r.ontStatus}<div className="break-all">{r.order.nce_sn}</div><div>{r.poNumber}</div>{r.extenders?.map(device=><div className="break-all" key={device.serial}>AP{device.slot}: {device.serial} · PO {device.poNumber}</div>)}{r.material&&<p>{r.material.code}: quantity {r.material.quantity}</p>}</td><td className="border p-2">{r.ready?'Ready for Export':[...r.issues,...r.mappingIssues].join('; ')}

@@ -21,10 +21,11 @@ try{
    const u=new URL(route.request().url()),path=u.pathname,post=route.request().method()==='POST';let result=[];
    if(path==='/api/sheet-configurations'){
     const method=route.request().method();
-    if(method==='POST'){const b=route.request().postDataJSON();if(!b.id&&configurations.length)return route.fulfill({status:409,json:{message:'This project already has a configuration for this month'}});const c={...b,id:b.id||project,version:(b.version||0)+1,project_name:'Service Delivery',month_key:b.month,sync_status:'not_started',pending_changes:0};configurations=[c];result=c;}else if(method==='DELETE'){configurations=[];result={deleted:true};}else result=configurations;
+    if(method==='POST'){const b=route.request().postDataJSON();if(!b.id&&configurations.length)return route.fulfill({status:409,json:{message:'This project already has a configuration for this month'}});const c={...b,id:b.id||project,version:(b.version||0)+1,project_name:'Service Delivery',month_key:b.month,sync_status:'not_started',pending_changes:0};configurations=[c];result=c;}else if(method==='DELETE'){configurations=[];result={deleted:true};}else result=u.searchParams.get('mode')==='months'?configurations.map(c=>c.month_key):u.searchParams.get('mode')==='grid'?[]:configurations;
    }else if(path==='/api/projects')result=[{id:project,name:assurance?'Service Assurance':'Service Delivery',code:assurance?'SERVICE_DELIVERY':'SERVICE_ASSURANCE',is_active:true}];
    else if(path==='/api/service-delivery/workflow'||path.startsWith('/api/service-assurance')){
     if(post){const b=route.request().postDataJSON();calls.push(b);if(fail)return route.fulfill({status:503,json:{message:'Temporary test outage'}});const record=assurance?{id:b.id,project_id:project,version:(b.base_version||0)+1,...b.values,spreadsheet_fields:{}}:{id:b.id,project_id:project,version:(b.base_version||0)+1,spreadsheet_fields:{delivery:b.values}};records=[...records.filter(r=>r.id!==b.id),record];result=assurance?{record,draft:{id:b.id,raw_values:b.values,record_version:record.version,version:record.version,state:'record',errors:{}}}:record;}
+    else if(u.searchParams.get('mode')==='months')result=[];
     else if(path.endsWith('/metadata')||u.searchParams.get('mode')==='metadata')result={fields,technicians:[{id:uid,full_name:'Test Technician'}]};else if(!path.endsWith('/grid'))result=records;
    }
    await route.fulfill({json:result});

@@ -6,7 +6,7 @@ import {isPieceUnit} from '@/lib/inventory-units';
 import {inventoryLedger} from './inventory-ledger';
 import type {Actor} from '@/lib/auth';
 import {ServiceDelivery} from './service-delivery/service';
-import {applyDeliveryUsage} from './service-delivery/dashboard-materials';
+import {applyDeliveryUsage,dashboardMaterialIndex} from './service-delivery/dashboard-materials';
 
 function date(value:unknown):string {
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value) throw new BadRequestException('Use a valid date');
@@ -25,9 +25,8 @@ export class MaterialInventory {
   if(!project)throw new BadRequestException('Project not found');
   return project;
  }
- async list(projectId:string,month:string,actor?:Actor){
-  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException('Use a valid month');
-  const start=date(month+'-01');
+ async list(projectId:string,month:string,actor?:Actor,includeHistory=true){
+  const start=this.monthStart(month);
   const project=await this.project(projectId);
   const ledger=await inventoryLedger(this.db);
   const rows=await this.db.query(`SELECT m.id,m.source_key,m.item_code,m.name,m.unit,
@@ -39,36 +38,53 @@ export class MaterialInventory {
    COALESCE(sum(CASE WHEN e.kind IN ('used','faulty') THEN -e.quantity ELSE e.quantity END),0)::float8 AS remaining
    FROM inventory_materials m LEFT JOIN ${ledger.entries} e ON e.material_id=m.id AND e.entry_date < ($2::date + interval '1 month')
    WHERE m.project_id=$1 GROUP BY m.id ORDER BY m.source_key NULLS LAST,m.created_at,m.id`,[projectId,start]);
-  const history=await this.db.query(`SELECT e.id,m.item_code,m.name,m.unit,e.kind,e.${ledger.reportedQuantity}::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
-   FROM ${ledger.entries} e JOIN inventory_materials m ON m.id=e.material_id
-   WHERE m.project_id=$1 AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
-   ORDER BY e.entry_date DESC,e.created_at DESC LIMIT 100`,[projectId,start]);
-  const requestHistory=await this.db.query(`SELECT e.id,e.created_at,e.quantity::float8 AS quantity,e.reference,
-   COALESCE(p.full_name,e.actor_id::text) AS technician,pr.name AS project,m.item_code,m.name,m.unit
-   FROM inventory_entries e JOIN inventory_materials m ON m.id=e.material_id
-   JOIN projects pr ON pr.id=m.project_id LEFT JOIN profiles p ON p.id=e.actor_id
-   WHERE m.project_id=$1 AND e.kind='used' AND e.reference LIKE 'inventory-request:%'
-    AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
-   ORDER BY e.created_at DESC,e.id LIMIT 100`,[projectId,start]);
+  const [history,requestHistory]=includeHistory
+   ?await Promise.all([this.stockEntries(projectId,start,ledger),this.requestEntries(projectId,start)])
+   :[[],[]];
   if(actor&&project.code==='SERVICE_ASSURANCE'&&rows.length){
    const nextMonth=new Date(start+'T00:00:00Z');
    nextMonth.setUTCMonth(nextMonth.getUTCMonth()+1);
    const lastOpening=ledger.entries==='inventory_effective_entries'?`LEFT JOIN LATERAL (
     SELECT max(month) AS month FROM inventory_sheet_balances WHERE material_id=m.id AND month<=$2::date AND opening IS NOT NULL
    ) anchor ON true`:'CROSS JOIN (SELECT NULL::date AS month) anchor';
-   const [orders,ledgerUse]=await Promise.all([
-    new ServiceDelivery(this.db).audit(projectId,actor,nextMonth.toISOString().slice(0,10)),
-    this.db.query(`SELECT m.id,to_char(anchor.month,'YYYY-MM') AS "openingMonth",
+   const ledgerUse=await this.db.query(`SELECT m.id,to_char(anchor.month,'YYYY-MM') AS "openingMonth",
      COALESCE(sum(e.quantity),0)::float8 AS quantity
      FROM inventory_materials m ${lastOpening}
      LEFT JOIN inventory_entries e ON e.material_id=m.id AND e.kind='used' AND e.entry_date<$2::date
       AND (anchor.month IS NULL OR e.entry_date>=anchor.month)
-     WHERE m.project_id=$1 GROUP BY m.id,anchor.month`,[projectId,start])
-   ]);
+     WHERE m.project_id=$1 GROUP BY m.id,anchor.month`,[projectId,start]);
    const priorUse=new Map(ledgerUse.map(row=>[row.id,{openingMonth:row.openingMonth,quantity:row.quantity}]));
+   const tracked=rows.filter(row=>dashboardMaterialIndex(row)>=0);
+   const openingMonths=tracked.map(row=>priorUse.get(row.id)?.openingMonth).sort();
+   const earliest=openingMonths.every(Boolean)?openingMonths[0]:null;
+   const orders=tracked.length?await new ServiceDelivery(this.db).audit(projectId,actor,nextMonth.toISOString().slice(0,10),earliest?earliest+'-01':null):[];
    return {rows:applyDeliveryUsage(rows,orders,month,priorUse),history,requestHistory};
   }
   return {rows,history,requestHistory};
+ }
+ private monthStart(month:string){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException('Use a valid month');
+  return date(month+'-01');
+ }
+ async history(projectId:string,month:string,kind:'stock'|'requests'){
+  const start=this.monthStart(month);
+  await this.project(projectId);
+  return kind==='stock'?this.stockEntries(projectId,start,await inventoryLedger(this.db)):this.requestEntries(projectId,start);
+ }
+ private async stockEntries(projectId:string,start:string,ledger:Awaited<ReturnType<typeof inventoryLedger>>){
+  return this.db.query(`SELECT e.id,m.item_code,m.name,m.unit,e.kind,e.${ledger.reportedQuantity}::float8 AS quantity,to_char(e.entry_date,'YYYY-MM-DD') AS date,e.reference
+   FROM ${ledger.entries} e JOIN inventory_materials m ON m.id=e.material_id
+   WHERE m.project_id=$1 AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
+   ORDER BY e.entry_date DESC,e.created_at DESC LIMIT 100`,[projectId,start]);
+ }
+ private async requestEntries(projectId:string,start:string){
+  return this.db.query(`SELECT e.id,e.created_at,e.quantity::float8 AS quantity,e.reference,
+   COALESCE(p.full_name,e.actor_id::text) AS technician,pr.name AS project,m.item_code,m.name,m.unit
+   FROM inventory_entries e JOIN inventory_materials m ON m.id=e.material_id
+   JOIN projects pr ON pr.id=m.project_id LEFT JOIN profiles p ON p.id=e.actor_id
+   WHERE m.project_id=$1 AND e.kind='used' AND e.reference LIKE 'inventory-request:%'
+    AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
+   ORDER BY e.created_at DESC,e.id LIMIT 100`,[projectId,start]);
  }
  async create(projectId:string,body:any,actorId:string){
   await this.project(projectId);

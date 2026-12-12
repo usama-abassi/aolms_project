@@ -16,6 +16,22 @@ export function parseConfiguration(input:any){
 export class SheetConfigurations{
  constructor(private db:Database){}
  async list(){return this.db.query(`SELECT c.*,p.name project_name,to_char(c.month,'YYYY-MM') month_key,(SELECT count(*)::int FROM sheet_sync_proposals sp WHERE sp.configuration_id=c.id AND sp.status IN ('pending','staged')) pending_changes FROM sheet_configurations c JOIN projects p ON p.id=c.project_id WHERE c.deleted_at IS NULL ORDER BY c.month DESC,p.name`);}
+ async months(project:string){
+  const rows=await this.db.query(`SELECT to_char(month,'YYYY-MM') AS month FROM sheet_configurations
+   WHERE project_id=$1 AND deleted_at IS NULL ORDER BY month DESC`,[uuid(project)]);
+  return rows.map(row=>row.month);
+ }
+ async grid(project:string,month:string){
+  const [row]=await this.db.query(`SELECT columns FROM sheet_configurations
+   WHERE project_id=$1 AND month=$2::date AND deleted_at IS NULL`,[uuid(project),month+'-01']);
+  return row?.columns??[];
+ }
+ async settings(project:string){
+  return this.db.query(`SELECT c.id,c.project_id,to_char(c.month,'YYYY-MM') AS month_key,c.sheet_url,c.tab_name,c.version,
+   c.last_success_at,c.last_attempt_at,c.sync_status,c.latest_error,
+   (SELECT count(*)::int FROM sheet_sync_proposals sp WHERE sp.configuration_id=c.id AND sp.status IN ('pending','staged')) pending_changes
+   FROM sheet_configurations c WHERE c.project_id=$1 AND c.deleted_at IS NULL ORDER BY c.month DESC`,[uuid(project)]);
+ }
  async save(input:any,actor:Actor){
  const c=parseConfiguration(input);const id=input.id?uuid(input.id):null;
  if(id&&(!Number.isInteger(input.version)||input.version<1))throw new BadRequestException('Configuration version is required');
