@@ -108,6 +108,12 @@ export class SheetSyncService{
   }
   const rows=[...latest.values()].sort((a,b)=>a.index-b.index);
   for(const row of rows)normalize(row.values);
+  const existingByTicket=new Map([...locals].map(([id,l])=>[l.values.ticket_number?.trim(),id]));
+  const idsBySheetTicket=new Map<string,string>();
+  if(delivery)for(const row of rows){
+   const ticket=row.values.ticket_number.trim(),existingId=existingByTicket.get(ticket);
+   if(existingId&&inMonth(row))idsBySheetTicket.set(existingId,ticket);
+  }
   // The ID column is not protected. A mistyped ID, or a row copied together with its ID, is re-matched
   // by ticket (and rewritten) instead of failing the whole synchronization.
   const idOwners=new Map<string,(typeof rows)[number]>();
@@ -119,7 +125,6 @@ export class SheetSyncService{
    const ticket=(locals.get(row.id)?.values.ticket_number??byId.get(row.id)?.remote_values?.ticket_number)?.trim();
    if(ticket&&row.values.ticket_number===ticket&&owner.values.ticket_number!==ticket){owner.id='';idOwners.set(row.id,row);}else row.id='';
   }
-  const existingByTicket=new Map([...locals].map(([id,l])=>[l.values.ticket_number?.trim(),id]));
   const assignments:Array<{index:number;id:string}>=[],seen=new Set<string>();
   const skipped=new Set<number>();
   for(const row of rows){
@@ -128,10 +133,11 @@ export class SheetSyncService{
    if(!month)throw new BadRequestException(`Row ${row.index+1} has no valid controller Date. Use YYYY-MM-DD, DD/MM/YYYY, or D-MMM (for example, 1-Sep).`);
    if(month!==c.month_key){if(byId.has(row.id))throw new ConflictException('A synchronized row moved to another month. Review its Date and configuration before retrying.');skipped.add(row.index);continue;}
    const existingId=delivery?existingByTicket.get(ticket):undefined;
-   if(existingId&&row.id!==existingId&&!locals.has(row.id)&&!byId.has(row.id)){
+   const reservedTicket=idsBySheetTicket.get(row.id);
+   if(!existingId&&reservedTicket&&reservedTicket!==ticket)row.id='';
+   if(existingId&&row.id!==existingId){
     row.id=existingId;assignments.push({index:row.index,id:row.id});
    }
-   if(existingId&&row.id!==existingId)throw new ConflictException(`Sheet row ${row.index+1} has an identifier linked to a different ticket. Review ticket ${ticket} before retrying.`);
    if(!row.id){
     const candidates=[...locals].filter(([,l])=>!!row.values.ticket_number?.trim()&&l.values.ticket_number?.trim()===row.values.ticket_number.trim()&&gridDate(l.values[dateKey],false)===gridDate(row.values[dateKey],false));
     if(candidates.length>1)throw new BadRequestException('Multiple existing records match ticket '+row.values.ticket_number+'. Review identity before import.');

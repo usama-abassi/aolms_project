@@ -134,6 +134,29 @@ describe('incremental synchronization',()=>{
   expect(identify).toHaveBeenCalledWith([{index:1,id}]);
   expect(state.save.mock.calls[0][0]).toMatchObject({id,values:{actioned:'Delivered'}});
  });
+ it('repairs a linked ID using the existing order number and continues importing other rows',async()=>{
+  const other='d1234567-1234-4123-8123-123456789012';
+  const otherValues={...values,ticket_number:'T2'};
+  const otherRecord={...record,id:other,spreadsheet_fields:{delivery:otherValues}};
+  snapshots.push({record_id:other,remote_values:otherValues,last_local_values:orderValues(otherRecord)});
+  const query=state.query.getMockImplementation()!;
+  state.query.mockImplementation((sql:string,args?:any[])=>{
+   if(sql.includes('FROM assurance_tickets t'))return Promise.resolve([record,otherRecord]);
+   if(sql.includes('SELECT id,project_id,version')&&args?.[0]===other)return Promise.resolve([otherRecord]);
+   return query(sql,args);
+  });
+  const identify=vi.fn();
+  const edited={...values,actioned:'Delivered'},newOrder={...values,ticket_number:'T3'};
+  state.read.mockResolvedValueOnce({columns,rows:[{id:other,index:254,values:edited},{id,index:255,values:newOrder}],identify})
+   .mockImplementationOnce(async()=>({columns,rows:[{id,index:254,values:edited},
+    {id:identify.mock.calls[0][0][1].id,index:255,values:newOrder}],identify}));
+  await expect(run()).resolves.toMatchObject({records:2,missing_preserved:1});
+  const [repair,created]=identify.mock.calls[0][0];
+  expect(repair).toEqual({index:254,id});
+  expect(created.id).not.toBe(id);
+  expect(state.save.mock.calls.map(([body])=>[body.id,body.values.ticket_number,body.values.actioned]))
+   .toEqual([[id,'T1','Delivered'],[created.id,'T3','Open']]);
+ });
  it('does not overwrite a simultaneous controller save',async()=>{currentVersion=2;await expect(run()).rejects.toThrow('edited this row');expect(state.save).not.toHaveBeenCalled();});
  it('does not import unchanged remote records again',async()=>{state.read.mockResolvedValue({columns,rows:[{id,index:1,values}],identify:vi.fn()});await expect(run()).resolves.toMatchObject({records:0});expect(state.save).not.toHaveBeenCalled();});
 });
