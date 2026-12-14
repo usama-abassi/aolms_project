@@ -70,16 +70,18 @@ const matchOrders=`WITH incoming AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS r("timestamp" timestamptz,"order" text,fields jsonb)
 ), matching_orders AS (
  SELECT t.id ticket_id,t.technician_id,r."order",r."timestamp",r.fields,
-  coalesce(lower(trim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered',false) AS delivered
+  coalesce(lower(trim(t.spreadsheet_fields->'delivery'->>'actioned'))='delivered',false) AS delivered,
+  t.work_date=(r."timestamp" AT TIME ZONE 'Asia/Bahrain')::date AS same_work_date
  FROM incoming r JOIN assurance_tickets t ON trim(t.ticket_number)=r."order"
  JOIN projects project ON project.id=t.project_id AND project.code='SERVICE_ASSURANCE'
 ), ranked_orders AS (
  SELECT *,count(*) OVER (PARTITION BY "order") AS matches,
-  count(*) FILTER (WHERE delivered) OVER (PARTITION BY "order") AS delivered_matches
+  count(*) FILTER (WHERE delivered) OVER (PARTITION BY "order") AS delivered_matches,
+  count(*) FILTER (WHERE delivered AND same_work_date) OVER (PARTITION BY "order") AS same_date_delivered_matches
  FROM matching_orders
 ), candidates AS (
  SELECT * FROM ranked_orders
- WHERE matches=1 OR (delivered AND delivered_matches=1)
+ WHERE matches=1 OR (delivered AND (delivered_matches=1 OR (same_work_date AND same_date_delivered_matches=1)))
 )`;
 
 const updateResponse=`delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
