@@ -236,3 +236,28 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  expect(unresolved.ready).toBe(false);
  expect(unresolved.mappingIssues).toContain('FTTR AP-3 (WBS: 485754434B1C32BA): Serial not found');
 });
+
+it('exports an upgrade Primary only when the controller FTTR type records an installation',async()=>{
+ const {cpeDatabaseFile}=await import('./cpe-export');
+ const primary='485754434B1648BA',edge='48575443FBBD1AB6';
+ const inventory=[{serial_number:primary,po_number:'4910005704'},{serial_number:edge,po_number:'4910005571'}];
+ const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New with FTTR',G:'Reprovide',BB:'1',BC:'1'}};
+ const audit=(fttr_type:string,stock=inventory)=>auditOrder({...ticket,spreadsheet_fields:{delivery:{
+  ...ticket.spreadsheet_fields.delivery,order_type:'Upgrade',connection_type:'Upgrade',fttr_type,nce_sn:primary,ap1_sn:edge,
+ }}},[response],stock);
+ const rows=(order:ReturnType<typeof audit>)=>{
+  const book=XLSX.read(cpeDatabaseFile([order],'2026-11'));
+  expect(book.Sheets['2026 Delivery Assurance'].D3).toBeUndefined();
+  return XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.FTTR,{header:1,range:2})
+   .map(row=>[row[10],row[12],row[14],row[16],row[18],row[19]]);
+ };
+ const primaryRow=['Primary','4910005704',primary,'Upgrade',15,62.742];
+ const edgeRow=['Edge','4910005571',edge,'Upgrade',5,29.75];
+ expect(rows(audit('FTTR 1+1'))).toEqual([primaryRow,edgeRow]);
+ expect(rows(audit(' fttr 1 + 1 '))).toEqual([primaryRow,edgeRow]);
+ expect(rows(audit('FTTR 0+1'))).toEqual([edgeRow]);
+ expect(rows(audit('FTTR 0+1',inventory.slice(1)))).toEqual([edgeRow]);
+ const missingPo=audit('FTTR 1+1',[{...inventory[0],po_number:''},inventory[1]]);
+ expect(missingPo).toMatchObject({ready:false,ontStatus:'Missing PO Number',serialIssues:['nce_sn']});
+ expect(rows(missingPo)).toEqual([]);
+});

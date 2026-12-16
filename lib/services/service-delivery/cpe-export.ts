@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import {norm,type AuditOrder} from './model';
+import {fttrUpgradeInstallsPrimary,norm,type AuditOrder} from './model';
 import rates from './cpe-po-rates.json';
 
 const annualHeaders=['Sr','New Quantity \n/ Old Quantity','Service','Order Number','Installation Date','Cost Center','Exchange','Block','Road','House','Flat','Asset description','Quantity','PO','Asset Class','Serial Number','Contractor','Connection Type','LOs','Labor Charge','CPE Charge'];
@@ -18,8 +18,9 @@ export function cpeDatabaseFile(orders:AuditOrder[],month:string):Uint8Array{
   const location=[order.ticket_number,date,'',order.exchange,order.block,order.road,order.building,order.flat];
   const upgradeCloseType=norm(order.connection_type)==='upgrade';
   const connection=upgradeCloseType||norm(order.order_type)==='upgrade'?'Upgrade':'New';
-  if(!upgradeCloseType&&order.nce_sn.trim()&&audit.poNumber){
-   if(audit.controllerOrderType==='New with FTTR'){
+  const installsPrimary=upgradeCloseType&&fttrUpgradeInstallsPrimary(order.fttr_type);
+  if((!upgradeCloseType||installsPrimary)&&order.nce_sn.trim()&&audit.poNumber){
+   if(installsPrimary||audit.controllerOrderType==='New with FTTR'){
     fttrRows.push(['New','Delivery',...location,'Primary',1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',connection,order.lo_name,15,62.742]);
    }else{
     const [description,charge]=poRates[audit.poNumber]??[audit.material?.description||audit.ontModel,''];

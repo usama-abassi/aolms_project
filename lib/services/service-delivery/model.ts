@@ -32,6 +32,9 @@ function orderTypeFamily(value:unknown){
  if(label==='new with fttr')return 'new';
  return /^(external|internal)(?=\s*-|$)/.exec(label)?.[1]??label;
 }
+export function fttrUpgradeInstallsPrimary(fttrType:string){
+ return /^(?:fttr\s*)?1\s*\+\s*\d+$/.test(norm(fttrType));
+}
 const groupedOntCodesByModel:Record<string,string>={w6:'10000471',fttrf50:'10000646'};
 export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const o=orderValues(t),submitted=submissions.filter(s=>s.submitted_at&&['submitted','locked'].includes(s.status));
@@ -52,7 +55,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
  if(!s)issues.push('Pending Submission');else {if(orderType==='Issue')issues.push('Order Type Issue');if(closeType==='Issue')issues.push('Close Type Issue');}
  if(norm(o.actioned)!=='delivered')issues.push('Actioned is not Delivered');
  if(submitted.length>1&&!submitted.some(s=>s.technician_id===t.technician_id))issues.push('Multiple submitted responses require review');
- const requiresOnt=!shiftOrder&&!upgrade;
+ const requiresOnt=upgrade?fttrUpgradeInstallsPrimary(o.fttr_type):!shiftOrder;
  const serialIssues:AuditSerialField[]=[];
  const lookup=(serial:string)=>[...new Map(inventory.filter(i=>norm(i.serial_number)===norm(serial)).map(i=>{
   const model=norm(i.model);
@@ -60,7 +63,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [JSON.stringify([norm(i.po_number),norm(i.item_code),modelKey]),i] as const;
  })).values()];
  let ontStatus=requiresOnt?'Pending validation':'Not applicable',poNumber='',ont:any=null;
- if(!shiftOrder&&orderType==='Correct'){
+ if((requiresOnt||!shiftOrder)&&orderType==='Correct'){
   const matches=lookup(o.nce_sn);
   const result=!o.nce_sn.trim()?'Missing Nce SN':!matches.length?'Serial not found':matches.length>1?'Ambiguous serial':!String(matches[0].po_number??'').trim()?'Missing PO Number':'Correct';
   if(result==='Correct'){
