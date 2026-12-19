@@ -9,6 +9,7 @@ import {Modal} from '../../../components/Modal';
 import {Table,type Column} from '../../../components/Table';
 import {randomId} from '../../../lib/uuid';
 import {inventoryItemLabel,inventoryQuantityLabel,inventoryStep} from '@/lib/inventory-units';
+import type {MaterialOrderUsage} from '@/lib/services/service-delivery/dashboard-materials';
 
 type Project={id:string;name:string;code:string};
 type Material={id:string;item_code:string;name:string;unit:string;opening:number;received:number;used:number;faulty:number;remaining:number};
@@ -41,6 +42,7 @@ function ProjectInventory({project,projects,historyOpen,onCloseHistory}:{project
  const [mode,setMode]=useState<'entry'|'material'|'adjustment'|'project_usage'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
  const [form,setForm]=useState({material_id:'',kind:'received',date:today(),quantity:'',reference:'',name:'',unit:'',item_code:''});
  const [editingUsage,setEditingUsage]=useState<ProjectUsage|null>(null);
+ const [usageMaterialId,setUsageMaterialId]=useState<string|null>(null);
  const [destination,setDestination]=useState('');
  const mutation=useRef(''),saving=useRef(false);
  const path=`/material-inventory/${project.id}?month=${month}`;
@@ -52,6 +54,7 @@ function ProjectInventory({project,projects,historyOpen,onCloseHistory}:{project
  const projectUsage=useQuery({queryKey:['material-inventory',project.id,month,'project-usage'],
   queryFn:({signal})=>api<ProjectUsage[]>(path+'&mode=project-usage',{signal}),enabled:!!month&&usageOpen,refetchInterval:30000});
  const rows=query.data?.rows||[],selected=rows.find(r=>r.id===form.material_id);
+ const usageMaterial=rows.find(row=>row.id===usageMaterialId);
  const filtered=rows.filter(r=>`${r.item_code} ${r.name}`.toLowerCase().includes(search.toLowerCase()));
  const open=(next:'entry'|'material'|'adjustment'|'project_usage',item?:Material,usage?:ProjectUsage)=>{
   setError('');setSuccess('');mutation.current=randomId();
@@ -79,13 +82,16 @@ function ProjectInventory({project,projects,historyOpen,onCloseHistory}:{project
    const link=document.createElement('a');link.href=url;link.download=`${project.name.replace(/[\/:*?"<>|]/g,'_')} Material Consumption Report ${month}.xlsx`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(err){setExportError(err instanceof Error?err.message:'Unable to export inventory');}finally{setExporting(false);}
  }
- const columns:Column[]=[{key:'name',label:'Material',render:(_v:unknown,row:Material)=>inventoryItemLabel(row)},{key:'unit',label:'Unit',render:v=>v||'Not specified'},...(['opening','received','used','faulty','remaining'] as const).map(key=>({key,label:{opening:'Opening stock',received:'Received',used:'Used',faulty:'Faulty',remaining:'Remaining'}[key],render:(v:number)=><span className={`tabular-nums ${key==='remaining'?'font-semibold':''}`}>{number(v)}</span>})),{key:'id',label:'',render:(_v:unknown,row:Material)=><div className="flex gap-2"><Button variant="outline" size="sm" onClick={()=>open('entry',row)}>Add entry</Button><Button variant="outline" size="sm" onClick={()=>open('adjustment',row)}>Edit stock</Button></div>}];
+ const columns:Column[]=[{key:'name',label:'Material',render:(_v:unknown,row:Material)=>inventoryItemLabel(row)},{key:'unit',label:'Unit',render:v=>v||'Not specified'},...(['opening','received','used','faulty','remaining'] as const).map(key=>({key,label:{opening:'Opening stock',received:'Received',used:'Used',faulty:'Faulty',remaining:'Remaining'}[key],render:(v:number,row:Material)=>key==='remaining'&&v<0&&project.code==='SERVICE_ASSURANCE'
+  ?<button type="button" aria-label={`View order usage for ${row.name}, ${number(v)} remaining`} className="font-semibold tabular-nums text-red-700 underline dark:text-red-300" onClick={()=>setUsageMaterialId(row.id)}>{number(v)}</button>
+  :<span className={`tabular-nums ${key==='remaining'?'font-semibold':''}`}>{number(v)}</span>})),{key:'id',label:'',render:(_v:unknown,row:Material)=><div className="flex gap-2"><Button variant="outline" size="sm" onClick={()=>open('entry',row)}>Add entry</Button><Button variant="outline" size="sm" onClick={()=>open('adjustment',row)}>Edit stock</Button></div>}];
  return <section aria-label={`${project.name} inventory`} className="space-y-4">
  <div className="flex flex-wrap items-end gap-3"><label className="text-sm">Month<input type="month" required className={field} value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></label><Button variant="outline" disabled={month===today().slice(0,7)} onClick={()=>setMonth(today().slice(0,7))}>Current month</Button><label className="min-w-48 flex-1 text-sm">Search materials<input className={field} placeholder="Material name or item code" value={search} onChange={e=>setSearch(e.target.value)}/></label><Button variant="outline" disabled={exporting||!month||query.isPending||!!query.error} onClick={downloadInventory}>{exporting?'Exporting…':'Export Excel'}</Button><Button variant="outline" onClick={()=>open('material')}>New material</Button><Button disabled={!rows.length||query.isPending||!!query.error} onClick={()=>open('entry')}>Add stock</Button><Button variant="outline" disabled={!rows.length||projects.length<2} onClick={()=>open('project_usage')}>Use in another project</Button></div>
  <div className="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-700 dark:bg-neutral-800"><p className="font-medium">Opening stock + received − used − faulty = remaining</p><p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Opening stock equals the remaining balance after the last entry of the previous month. It carries forward automatically, including months with no entries. Enter initial stock only when starting a material. Technician inventory requests deduct stock from the selected project.</p></div>
  {exportError&&<p role="alert" className="text-red-600">{exportError}</p>}
  {success&&<p role="status" className="text-emerald-700 dark:text-emerald-300">{success}</p>}
  {query.error?<div role="alert"><p>{query.error.message}</p><Button variant="outline" onClick={()=>query.refetch()}>Retry</Button></div>:<><Table columns={columns} data={filtered} rowKey="id" isLoading={query.isPending} emptyMessage="No materials match your search."/><p className="text-sm text-neutral-500">{filtered.length} of {rows.length} materials · Quantities are shown in each material’s unit.</p></>}
+ {usageMaterial&&<OrderMaterialUsage key={`${month}:${usageMaterial.id}`} path={path} material={usageMaterial} projectId={project.id} month={month} onClose={()=>setUsageMaterialId(null)}/>}
  <details className="rounded-xl border p-4 dark:border-neutral-700" onToggle={event=>setUsageOpen(event.currentTarget.open)}>
   <summary className="cursor-pointer font-medium">Cross-project usage for {month}</summary>
   <p className="my-3 text-sm text-neutral-500">Stock used by another project is deducted from {project.name}.</p>
@@ -104,4 +110,66 @@ function ProjectInventory({project,projects,historyOpen,onCloseHistory}:{project
  <label className="block text-sm">{mode==='adjustment'?'Reason for correction':'Reference / note (optional)'}<input required={mode==='adjustment'} maxLength={mode==='adjustment'?480:500} placeholder={mode==='adjustment'?'Wrong quantity, used elsewhere, or other reason':'Delivery note or receipt number'} className={field} value={form.reference} onChange={e=>change('reference',e.target.value)}/></label></>}
  </fieldset>{error&&<p role="alert" className="text-red-600 dark:text-red-300">{error}</p>}<div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>setMode(null)}>Cancel</Button><Button type="submit" disabled={busy}>{busy?'Saving…':'Save'}</Button></div></form>
  </Modal></section>;
+}
+
+function OrderMaterialUsage({path,material,projectId,month,onClose}:{path:string;material:Material;projectId:string;month:string;onClose:()=>void}){
+ const client=useQueryClient();
+ const endpoint=path+`&mode=order-usage&material_id=${material.id}`;
+ const query=useQuery({queryKey:['material-inventory',projectId,month,'order-usage',material.id],
+  queryFn:({signal})=>api<MaterialOrderUsage[]>(endpoint,{signal})});
+ const [search,setSearch]=useState('');
+ const [editing,setEditing]=useState<MaterialOrderUsage|null>(null);
+ const [quantities,setQuantities]=useState<Record<string,string>>({});
+ const [busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
+ const saving=useRef(false);
+ const orderRows=(query.data??[]).filter(row=>row.orderNumber.toLowerCase().includes(search.trim().toLowerCase()));
+ const open=(row:MaterialOrderUsage)=>{
+  setEditing(row);setError('');setSuccess('');
+  setQuantities(Object.fromEntries(row.parts.filter(part=>part.editable).map(part=>[part.column,String(part.quantity)])));
+ };
+ async function save(event:React.FormEvent){
+  event.preventDefault();
+  if(!editing||saving.current)return;
+  saving.current=true;setBusy(true);setError('');
+  try{
+   const {id,version,submissionId,submissionVersion,orderNumber}=editing;
+   await api(endpoint,{method:'PATCH',body:JSON.stringify({orderId:id,version,submissionId,submissionVersion,
+    quantities:Object.fromEntries(Object.entries(quantities).map(([key,value])=>[key,Number(value)])),
+   })});
+   setEditing(null);setSuccess(`Quantity saved for order ${orderNumber}.`);
+   await Promise.all([
+    client.invalidateQueries({queryKey:['material-inventory',projectId]}),
+    client.invalidateQueries({queryKey:['delivery-audit',projectId]}),
+   ]);
+  }catch(err){setError(err instanceof Error?err.message:'Unable to correct quantity');}
+  finally{saving.current=false;setBusy(false);}
+ }
+ return <Modal isOpen onClose={()=>{if(!busy)onClose();}} title="Order material usage" size="xl">
+  <div className="space-y-4">
+   <div><p className="font-medium">{inventoryItemLabel(material)}</p><p className="text-sm text-neutral-600 dark:text-neutral-300">{month} remaining {number(material.remaining)} {material.unit}. Earlier orders are shown when their usage carries forward.</p></div>
+   <label className="block text-sm">Search order number<input className={field} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+   {query.error&&<div role="alert"><p>{query.error.message}</p><Button variant="outline" onClick={()=>query.refetch()}>Retry</Button></div>}
+   {success&&<p role="status" className="text-emerald-700 dark:text-emerald-300">{success}</p>}
+   {editing&&<form onSubmit={save} className="space-y-3 rounded-lg border p-3 dark:border-neutral-700">
+    <p className="font-medium">Edit quantity for order {editing.orderNumber}</p>
+    <fieldset disabled={busy} className="space-y-2">
+     {editing.parts.filter(part=>part.editable).map(part=><label key={part.column} className="block text-sm">
+      {editing.parts.length===1?inventoryQuantityLabel(material.unit):part.label}
+      <input type="number" min="0" max="999999999999.9999" step={inventoryStep(material.unit)} required className={field}
+       value={quantities[part.column]} onChange={event=>setQuantities(current=>({...current,[part.column]:event.target.value}))}/>
+     </label>)}
+    </fieldset>
+    {error&&<p role="alert" className="text-red-600 dark:text-red-300">{error}</p>}
+    <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>setEditing(null)}>Cancel</Button><Button type="submit" disabled={busy}>{busy?'Saving…':'Save quantity'}</Button></div>
+   </form>}
+   {!query.error&&<Table columns={[
+    {key:'orderNumber',label:'Order'},{key:'date',label:'Work date'},{key:'technician',label:'Technician'},
+    {key:'quantity',label:'Used',render:number},
+    {key:'id',label:'',render:(_value:unknown,row:MaterialOrderUsage)=>row.parts.some(part=>part.editable)
+     ?<Button size="sm" variant="outline" disabled={busy} onClick={()=>open(row)}>Edit quantity</Button>
+     :<span className="text-sm text-neutral-500">From device serials</span>},
+   ]} data={orderRows} rowKey="id" isLoading={query.isPending}
+    emptyMessage={search?'No orders match your search.':'No order quantities contribute to this material’s balance in this period.'}/>}
+  </div>
+ </Modal>;
 }

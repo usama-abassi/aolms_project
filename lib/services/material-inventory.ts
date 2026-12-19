@@ -6,7 +6,7 @@ import {isPieceUnit} from '@/lib/inventory-units';
 import {inventoryLedger} from './inventory-ledger';
 import type {Actor} from '@/lib/auth';
 import {ServiceDelivery} from './service-delivery/service';
-import {applyDeliveryUsage,dashboardMaterialIndex} from './service-delivery/dashboard-materials';
+import {applyDeliveryUsage,dashboardMaterialIndex,deliveryMaterialRows,materialOrderUsage} from './service-delivery/dashboard-materials';
 
 function date(value:unknown):string {
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value) throw new BadRequestException('Use a valid date');
@@ -67,6 +67,71 @@ export class MaterialInventory {
  private monthStart(month:string){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException('Use a valid month');
   return date(month+'-01');
+ }
+ private async orderUsageScope(database:Database,projectId:string,month:string,materialId:string){
+  const start=this.monthStart(month);
+  const project=await this.project(projectId,database);
+  if(project.code!=='SERVICE_ASSURANCE')throw new BadRequestException('Order material usage is available for Service Delivery');
+  uuid(materialId);
+  const materials=await database.query(`SELECT id,source_key,item_code,name,unit FROM inventory_materials
+   WHERE project_id=$1 ORDER BY source_key NULLS LAST,created_at,id`,[projectId]);
+  const material=materials.find(row=>row.id===materialId);
+  if(!material)throw new BadRequestException('Material does not belong to this project');
+  const tracked=deliveryMaterialRows(materials).get(dashboardMaterialIndex(material))?.id===materialId;
+  const end=new Date(start+'T00:00:00Z');
+  end.setUTCMonth(end.getUTCMonth()+1);
+  const ledger=await inventoryLedger(database);
+  const [anchor]=ledger.entries==='inventory_effective_entries'?await database.query(`SELECT to_char(max(month),'YYYY-MM-DD') AS date
+   FROM inventory_sheet_balances WHERE material_id=$1 AND month<=$2::date AND opening IS NOT NULL`,[material.id,start]):[];
+  return {material,tracked,from:anchor?.date??null,to:end.toISOString().slice(0,10)};
+ }
+ async orderUsage(projectId:string,month:string,materialId:string,actor:Actor){
+  const {material,tracked,from,to}=await this.orderUsageScope(this.db,projectId,month,materialId);
+  if(!tracked)return [];
+  const orders=await new ServiceDelivery(this.db).audit(projectId,actor,to,from);
+  return orders.flatMap(order=>{
+   const usage=materialOrderUsage(material,order);
+   return usage?[usage]:[];
+  });
+ }
+ async correctOrderUsage(projectId:string,month:string,materialId:string,input:unknown,actor:Actor){
+  if(!input||typeof input!=='object')throw new BadRequestException('Order and quantity are required');
+  const {orderId,version,submissionId,submissionVersion,quantities}=input as {
+   orderId:string;version:number;submissionId:string;submissionVersion:number;quantities:Record<string,unknown>;
+  };
+  uuid(orderId);uuid(submissionId);
+  if(!Number.isInteger(version)||!Number.isInteger(submissionVersion)||!quantities||typeof quantities!=='object'||Array.isArray(quantities))throw new BadRequestException('Order and quantity are required');
+  const changes=Object.entries(quantities);
+  if(!changes.length)throw new BadRequestException('Enter a corrected quantity');
+  return this.db.transaction(async tx=>{
+   const {material,tracked,from,to}=await this.orderUsageScope(tx,projectId,month,materialId);
+   if(!tracked)throw new BadRequestException('This material has no linked order usage');
+   const [ticket]=await tx.query('SELECT id,version,spreadsheet_fields FROM assurance_tickets WHERE id=$1 AND project_id=$2 FOR UPDATE',[orderId,projectId]);
+   const [audit]=ticket?await new ServiceDelivery(tx).auditRows(projectId,actor,to,from,orderId):[];
+   const usage=audit&&materialOrderUsage(material,audit);
+   const [response]=usage?await tx.query('SELECT version FROM assurance_submissions WHERE id=$1 FOR SHARE',[usage.submissionId]):[];
+   if(!usage||ticket.version!==version||usage.submissionId!==submissionId||response?.version!==submissionVersion||usage.submissionVersion!==submissionVersion){
+    throw new ConflictException('Order usage changed. Refresh and try again.');
+   }
+   const overrides={...audit.materialQuantities};
+   const previous:Record<string,number>={},updated:Record<string,number>={};
+   for(const [key,quantity] of changes){
+    const part=usage.parts.find(part=>String(part.column)===key&&part.editable);
+    if(!part)throw new BadRequestException('This quantity is calculated from the order’s device serial numbers or is outside the selected material');
+    if(typeof quantity!=='number'||!Number.isFinite(quantity)||quantity<0||quantity>=1e12||Math.abs(quantity*10000-Math.round(quantity*10000))>0.01||isPieceUnit(material.unit)&&!Number.isInteger(quantity)){
+     throw new BadRequestException('Enter a nonnegative quantity in the material’s unit with up to four decimal places');
+    }
+    if(quantity===part.quantity)continue;
+    previous[key]=part.quantity;updated[key]=quantity;overrides[part.column]=quantity;
+   }
+   if(!Object.keys(updated).length)return {id:orderId};
+   const fields={...ticket.spreadsheet_fields,delivery_material_quantities:overrides};
+   await tx.query('UPDATE assurance_tickets SET spreadsheet_fields=$2,version=version+1,updated_at=clock_timestamp() WHERE id=$1',[orderId,JSON.stringify(fields)]);
+   await tx.query(`INSERT INTO audit_logs(user_id,table_name,record_id,action,old_values,new_values)
+    VALUES($1,'assurance_tickets',$2,'update',$3,$4)`,[actor.userId,orderId,
+    JSON.stringify({material_id:materialId,quantities:previous}),JSON.stringify({material_id:materialId,quantities:updated})]);
+   return {id:orderId};
+  });
  }
  async history(projectId:string,month:string,kind:'stock'|'requests'){
   const start=this.monthStart(month);

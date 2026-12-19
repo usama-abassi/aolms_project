@@ -101,9 +101,11 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
- return {id:t.id,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
+ return {id:t.id,version:t.version as number,materialQuantities:t.spreadsheet_fields?.delivery_material_quantities as Record<number,number>|undefined,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
+// These quantities are calculated from validated device serial numbers.
+export const serialQuantityColumns=new Set([27,28,61,69,70]);
 // Verified by the response-column references and matching material descriptions, not row offsets.
 const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',31:'BR',58:'BG'};
 export function deliveryRow(a:AuditOrder){
@@ -126,5 +128,9 @@ export function deliveryRow(a:AuditOrder){
  row[61]=new Set(apSerials.map(device=>device.serial)).size;
  for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
  row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);row[74]=sum(['K','W','AK','AW']);
+ for(const [key,quantity] of Object.entries(a.materialQuantities??{})){
+  const column=Number(key);
+  if(Number.isInteger(column)&&column>=5&&column<row.length&&!serialQuantityColumns.has(column)&&typeof quantity==='number'&&Number.isFinite(quantity)&&quantity>=0)row[column]=quantity;
+ }
  return row;
 }

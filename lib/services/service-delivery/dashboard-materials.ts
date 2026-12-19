@@ -1,5 +1,5 @@
 import {read,utils} from 'xlsx';
-import {deliveryRow,type AuditOrder} from './model';
+import {deliveryRow,deliveryTemplate,serialQuantityColumns,type AuditOrder} from './model';
 import reportTemplate from './report-template.json';
 
 type MaterialIdentity={source_key?:string|null;item_code:string|null;name:string};
@@ -59,18 +59,39 @@ export function deliveryUsageByMonth(orders:AuditOrder[]){
  return months;
 }
 
+export function materialOrderUsage(item:MaterialIdentity,audit:AuditOrder){
+ const material=dashboardMaterials()[dashboardMaterialIndex(item)];
+ if(!material||!audit.ready)return null;
+ const values=deliveryRow(audit);
+ const parts=material.usageColumns.flatMap(column=>{
+  const quantity=values[column];
+  if(typeof quantity!=='number'||!Number.isFinite(quantity)||(quantity===0&&!Object.hasOwn(audit.materialQuantities??{},column)))return [];
+  return [{column,label:deliveryTemplate.headers[3][column]||utils.encode_col(column),quantity,editable:!serialQuantityColumns.has(column)}];
+ });
+ if(!parts.length)return null;
+ return {id:audit.id as string,version:audit.version,submissionId:audit.submission.id as string,submissionVersion:audit.submission.version as number,
+  orderNumber:audit.order.ticket_number,date:audit.order.work_date.slice(0,10),technician:audit.response.C||audit.technician,
+  quantity:Math.round(parts.reduce((total,part)=>total+part.quantity,0)*10000)/10000,parts};
+}
+
+export type MaterialOrderUsage=NonNullable<ReturnType<typeof materialOrderUsage>>;
+
+export function deliveryMaterialRows<T extends MaterialIdentity>(rows:T[]){
+ const byIndex=new Map<number,T>();
+ for(const row of rows){
+  const index=dashboardMaterialIndex(row),selected=byIndex.get(index);
+  if(index>=0&&(!selected||(!selected.source_key&&row.source_key)))byIndex.set(index,row);
+ }
+ return byIndex;
+}
+
 export function applyDeliveryUsage<T extends MaterialIdentity&{
  id:string;opening:number;received:number;used:number;faulty:number;remaining:number;cross_project_used?:number;
 }>(rows:T[],orders:AuditOrder[],month:string,priorLedgerUse:Map<string,{openingMonth:string|null;quantity:number}>){
  const usage=deliveryUsageByMonth(orders);
  const current=usage.get(month);
  const round=(value:number)=>Math.round(value*10000)/10000;
- const byIndex=new Map<number,T>();
- for(const row of rows){
-  const index=dashboardMaterialIndex(row);
-  const selected=byIndex.get(index);
-  if(index>=0&&(!selected||(!selected.source_key&&row.source_key)))byIndex.set(index,row);
- }
+ const byIndex=deliveryMaterialRows(rows);
  const indices=new Map([...byIndex].map(([index,row])=>[row.id,index]));
  return rows.map(row=>{
   const index=indices.get(row.id);

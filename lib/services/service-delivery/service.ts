@@ -124,12 +124,15 @@ export class ServiceDelivery {
   });
  }
  async audit(project:string,actor:Actor,beforeDate:string|null=null,fromDate:string|null=null){
-  managerOnly(actor);
   return this.db.transaction(async tx=>{
    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-   const records=(await new ServiceDelivery(tx).list(project,actor,beforeDate,fromDate)).filter(t=>norm(t.spreadsheet_fields?.delivery?.actioned)==='delivered');
+   return new ServiceDelivery(tx).auditRows(project,actor,beforeDate,fromDate);
+  });
+ }
+ async auditRows(project:string,actor:Actor,beforeDate:string|null,fromDate:string|null,orderId?:string){
+   const records=(await this.list(project,actor,beforeDate,fromDate,orderId)).filter(t=>norm(t.spreadsheet_fields?.delivery?.actioned)==='delivered');
    if(!records.length)return [];
-   const submissions=await tx.query('SELECT s.* FROM assurance_submissions s JOIN assurance_tickets t ON t.id=s.ticket_id WHERE t.project_id=$1 AND s.ticket_id=ANY($2::uuid[]) ORDER BY s.submitted_at DESC NULLS LAST,s.id',[project,records.map(row=>row.id)]);
+   const submissions=await this.db.query('SELECT s.* FROM assurance_submissions s JOIN assurance_tickets t ON t.id=s.ticket_id WHERE t.project_id=$1 AND s.ticket_id=ANY($2::uuid[]) ORDER BY s.submitted_at DESC NULLS LAST,s.id',[project,records.map(row=>row.id)]);
    const responsesByTicket=new Map<string,typeof submissions>();
    for(const submission of submissions){
     const responses=responsesByTicket.get(submission.ticket_id)??[];
@@ -141,11 +144,10 @@ export class ServiceDelivery {
     const extenders=order.fttr_type.trim()||norm(order.connection_type)==='upgrade'?fttrExtenderSerials(order):[];
     return [norm(order.nce_sn),...extenders.map(device=>device.serial)].filter(Boolean);
    }))];
-   const inventory=await tx.query(`WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active)
+   const inventory=await this.db.query(`WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active)
     SELECT serial_number,po_number,item_code,model FROM ont_inventory WHERE NOT (SELECT active FROM synced) AND lower(trim(serial_number))=ANY($1::text[])
     UNION ALL SELECT data->>'serial_number',data->>'po_number',data->>'item_code',data->>'model' FROM equipment_records WHERE kind='ont' AND lower(trim(data->>'serial_number'))=ANY($1::text[]) AND (NOT (SELECT active FROM synced) OR source_file=$2 OR source_file IS NULL OR source_file NOT LIKE 'ONT UPDATE .xlsx%')`,[serials,ONT_SYNC_SOURCE_FILE]);
    return records.map(t=>auditOrder(t,responsesByTicket.get(t.id)??[],inventory));
-  });
  }
  async correct(id:string,body:any,actor:Actor){
   managerOnly(actor);uuid(id);
