@@ -19,7 +19,7 @@ function dashboardMaterials(){
  materials=Array.from({length:utils.decode_range(dashboard['!ref']!).e.c},(_,index)=>{
   const letter=utils.encode_col(index+1);
   const formula=String(dashboard[letter+'6']?.f??'');
-  const columns=letter==='AW'?['BR']:letter==='AX'?['BS']:
+  const columns=letter==='AW'?['BR']:letter==='AX'?['BS']:letter==='BB'?['BW']:
    [...formula.matchAll(/SUM\('Material sheet'!([A-Z]+):\1\)/g)].map(match=>match[1]);
   return {sourceKey:'dashboard-'+String(index+2).padStart(2,'0'),code:dashboardMaterialCode(dashboard[letter+'2']?.v),
    name:materialName(String(dashboard[letter+'4']?.v??'')),usageColumns:[...new Set(columns)].map(utils.decode_col)};
@@ -65,7 +65,7 @@ export function materialOrderUsage(item:MaterialIdentity,audit:AuditOrder){
  const values=deliveryRow(audit);
  const parts=material.usageColumns.flatMap(column=>{
   const quantity=values[column];
-  if(typeof quantity!=='number'||!Number.isFinite(quantity)||(quantity===0&&!Object.hasOwn(audit.materialQuantities??{},column)))return [];
+  if(typeof quantity!=='number'||!Number.isFinite(quantity)||(quantity===0&&column!==74&&!Object.hasOwn(audit.materialQuantities??{},column)))return [];
   return [{column,label:deliveryTemplate.headers[3][column]||utils.encode_col(column),quantity,editable:!serialQuantityColumns.has(column)}];
  });
  if(!parts.length)return null;

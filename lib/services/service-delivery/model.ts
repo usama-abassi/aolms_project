@@ -127,7 +127,9 @@ export function deliveryRow(a:AuditOrder){
  const apSerials=a.controllerOrderType==='New with FTTR'||norm(a.order.connection_type)==='upgrade'?a.extenders:fttrExtenderSerials(a.order);
  row[61]=new Set(apSerials.map(device=>device.serial)).size;
  for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
- row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);row[74]=sum(['K','W','AK','AW']);
+ row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);
+ // BW is controller-only. Inventory corrections below supply its quantity.
+ row[74]=0;
  for(const [key,quantity] of Object.entries(a.materialQuantities??{})){
   const column=Number(key);
   if(Number.isInteger(column)&&column>=5&&column<row.length&&!serialQuantityColumns.has(column)&&typeof quantity==='number'&&Number.isFinite(quantity)&&quantity>=0)row[column]=quantity;

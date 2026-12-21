@@ -82,7 +82,7 @@ describe('ONT lookup and reproducible output',()=>{
  it('handles a missing serial explicitly',()=>{const a=auditOrder({...t,spreadsheet_fields:{delivery:{...t.spreadsheet_fields.delivery,nce_sn:''}}},[s],[ont]);expect(a.ontStatus).toBe('Missing Nce SN');});
  it('does not increment materials or modify source records on repeated generation',()=>{const before=JSON.stringify([t,s,ont]);expect(deliveryRow(auditOrder(t,[s],[ont]))).toEqual(deliveryRow(auditOrder(t,[s],[ont])));expect(JSON.stringify([t,s,ont])).toBe(before);});
  it('sums invisible fiber by this response, not erroneous workbook row offsets',()=>{expect(deliveryRow(auditOrder(ticket,[submission],[]))[66]).toBe(14);});
- it('retains the customer-confirmed BP and BW formula mappings',()=>{const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BJ:'2',BK:'1',K:'3',W:'4'}}],[]);expect(a.ready).toBe(true);expect(deliveryRow(a)[67]).toBe(3);expect(deliveryRow(a)[74]).toBe(7);});
+ it('keeps BP separate and ignores technician quantities for BW',()=>{const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BJ:'2',BK:'1',K:'3',W:'4'}}],[]);expect(a.ready).toBe(true);expect(deliveryRow(a)[67]).toBe(3);expect(deliveryRow(a)[74]).toBe(0);expect(deliveryRow({...a,materialQuantities:{74:0}})[74]).toBe(0);});
  it('ignores technician-only AP serials in the export',()=>{
   const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BC:'SERIAL123',BD:'008765',BH:'-',BI:'0'}}],[]);
   expect(a.ready).toBe(true);
@@ -171,7 +171,7 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
 });
 
 it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{
- const order=auditOrder(ticket,[submission],[]);
+ const order={...auditOrder(ticket,[submission],[]),materialQuantities:{74:3}};
  const other=auditOrder({...ticket,work_date:'2027-02-01'},[submission],[]);
  const pending=auditOrder(ticket,[],[]);
  const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7},
@@ -184,6 +184,10 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(dashboardXml).not.toMatch(/(?:\/>|<\/c>)\s*<\/c>/);
  expect(book.SheetNames).toEqual(['Material sheet','Dashboard 2026','Delivery','Validation','Assurance']);
  const material=book.Sheets['Material sheet'];
+ expect(material.BW5.v).toBe(3);
+ expect(book.Sheets['Dashboard 2026'].BB6.f).toBe("SUM('Material sheet'!BW5:BW5)");
+ expect(book.Sheets['Dashboard 2026'].BB6.v).toBe(3);
+ expect(book.Sheets['Dashboard 2026'].BB3.v).toBe('BW');
  expect(material.AE4.v).toBe('ONT Reservation Number');
  expect(material.BX4.v).toBe('Notes');
  expect(material.C5.v).toBe('00123');
