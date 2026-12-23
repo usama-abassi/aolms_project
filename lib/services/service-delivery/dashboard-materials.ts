@@ -1,5 +1,5 @@
 import {read,utils} from 'xlsx';
-import {deliveryRow,deliveryTemplate,serialQuantityColumns,type AuditOrder} from './model';
+import {deliveryRow,deliveryTemplate,readOnlyQuantityColumns,type AuditOrder} from './model';
 import reportTemplate from './report-template.json';
 
 type MaterialIdentity={source_key?:string|null;item_code:string|null;name:string};
@@ -65,8 +65,9 @@ export function materialOrderUsage(item:MaterialIdentity,audit:AuditOrder){
  const values=deliveryRow(audit);
  const parts=material.usageColumns.flatMap(column=>{
   const quantity=values[column];
-  if(typeof quantity!=='number'||!Number.isFinite(quantity)||(quantity===0&&column!==74&&!Object.hasOwn(audit.materialQuantities??{},column)))return [];
-  return [{column,label:deliveryTemplate.headers[3][column]||utils.encode_col(column),quantity,editable:!serialQuantityColumns.has(column)}];
+  const editable=!readOnlyQuantityColumns.has(column);
+  if(typeof quantity!=='number'||!Number.isFinite(quantity)||(quantity===0&&(!editable||!Object.hasOwn(audit.materialQuantities??{},column))))return [];
+  return [{column,label:deliveryTemplate.headers[3][column]||utils.encode_col(column),quantity,editable}];
  });
  if(!parts.length)return null;
  return {id:audit.id as string,version:audit.version,submissionId:audit.submission.id as string,submissionVersion:audit.submission.version as number,

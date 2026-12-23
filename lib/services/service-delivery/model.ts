@@ -7,6 +7,8 @@ export const norm=(value:unknown)=>String(value??'').trim().toLowerCase();
 export const auditSerialLabels={nce_sn:'ONT serial number',ap1_sn:'AP-1 serial number',ap2_sn:'AP-2 serial number',ap3_sn:'AP-3 serial number',ap4_sn:'AP-4 serial number'};
 export type AuditSerialField=keyof typeof auditSerialLabels;
 export const responseTotals:Record<string,string[]>={BQ:['M','Y','AO','AZ'],BR:['T','AH','AT','H'],BS:['N','Z'],BT:['O','AC'],BU:['AJ','V'],BV:['L','X','AL','AX']};
+export const atb2120ResponseKeys=['atb2120_hc','atb2120_hp','atb2120_oh','atb2120_rp'] as const;
+export const atb2120ReportColumn=74; // BW
 export function calculateResponse(values:Values):Values {const result={...values};for(const [key,inputs]of Object.entries(responseTotals))result[key]=String(inputs.reduce((sum,k)=>sum+(Number(values[k])||0),0));return result;}
 export function orderValues(t:any):Values {
  const f=t.spreadsheet_fields||{},d=f.delivery||{};
@@ -40,6 +42,11 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const o=orderValues(t),submitted=submissions.filter(s=>s.submitted_at&&['submitted','locked'].includes(s.status));
  const s=submitted.find(s=>s.technician_id===t.technician_id)||submitted[0];
  const r=s?responseValues(s,t):{};
+ const latestAtb2120=submitted.filter(s=>atb2120ResponseKeys.some(key=>Object.hasOwn(s.delivery_fields??{},key)))
+  .sort((a,b)=>+new Date(b.submitted_at)-+new Date(a.submitted_at))[0];
+ const atb2120Quantities=atb2120ResponseKeys.map(key=>Number(latestAtb2120?.delivery_fields[key]??0));
+ const atb2120Quantity=atb2120Quantities.every(n=>Number.isSafeInteger(n)&&n>=0&&n<1e12)
+  ?atb2120Quantities.reduce((sum,n)=>sum+n,0):0;
  const rawOrderType=o.order_type.trim();
  const family=orderTypeFamily(rawOrderType);
  const shiftOrder=family==='internal'||family==='external';
@@ -101,11 +108,11 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
- return {id:t.id,version:t.version as number,materialQuantities:t.spreadsheet_fields?.delivery_material_quantities as Record<number,number>|undefined,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
+ return {id:t.id,version:t.version as number,materialQuantities:t.spreadsheet_fields?.delivery_material_quantities as Record<number,number>|undefined,atb2120Quantity,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // These quantities are calculated from validated device serial numbers.
-export const serialQuantityColumns=new Set([27,28,61,69,70]);
+export const readOnlyQuantityColumns=new Set([27,28,61,69,70,atb2120ReportColumn]);
 // Verified by the response-column references and matching material descriptions, not row offsets.
 const direct:Record<number,string>={5:'AD',6:'AE',7:'AF',8:'AG',9:'AC',11:'BQ',13:'BU',14:'AS',15:'AP',16:'AM',17:'AQ',19:'BV',20:'P',21:'J',23:'BS',24:'R',31:'BR',58:'BG'};
 export function deliveryRow(a:AuditOrder){
@@ -128,11 +135,10 @@ export function deliveryRow(a:AuditOrder){
  row[61]=new Set(apSerials.map(device=>device.serial)).size;
  for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
  row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);
- // BW is controller-only. Inventory corrections below supply its quantity.
- row[74]=0;
+ row[atb2120ReportColumn]=a.atb2120Quantity;
  for(const [key,quantity] of Object.entries(a.materialQuantities??{})){
   const column=Number(key);
-  if(Number.isInteger(column)&&column>=5&&column<row.length&&!serialQuantityColumns.has(column)&&typeof quantity==='number'&&Number.isFinite(quantity)&&quantity>=0)row[column]=quantity;
+  if(Number.isInteger(column)&&column>=5&&column<row.length&&!readOnlyQuantityColumns.has(column)&&typeof quantity==='number'&&Number.isFinite(quantity)&&quantity>=0)row[column]=quantity;
  }
  return row;
 }

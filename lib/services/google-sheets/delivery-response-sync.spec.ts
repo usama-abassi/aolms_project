@@ -45,3 +45,17 @@ it('imports reordered known fields and ignores extra columns and accepts blank e
  expect(records[0]).toMatchObject({order:'00123',fields:{D:'00123',E:'New',G:'Home Pass'}});
  expect(Object.values(records[0].fields)).not.toContain('ignore me');
 });
+
+it.each([true,false])('maps the four technician ATB2120 quantities and ignores the calculated total (numbered headers: %s)',numbered=>{
+ const label='ATB2120-T-1-SA for fiber & drum storing (1000522)';
+ const columns=Array.from({length:5},(_,i)=>label+(numbered&&i?` ${i+1}`:''));
+ const rows=[['Timestamp','Order Number','FTTR Order Type','Connection Type','ATB 2121 SC/APC (1000524)',...columns],
+  ['12/14/2026 08:00:00','2913914','New','Home Pass',900,5,5,5,5,20],
+  ['12/14/2026 19:41:44','2913914','New','Home Pass',999,1,2,3,4,100],
+  ['', '2913914','','',999,9,9,9,9,999],
+ ];
+ const [record]=readDeliveryResponses(rows,'Asia/Bahrain');
+ expect(record.fields).toMatchObject({atb2120_hc:'1',atb2120_hp:'2',atb2120_oh:'3',atb2120_rp:'4'});
+ expect(Object.values(record.fields)).not.toContain('999');
+ expect(Object.values(record.fields)).not.toContain('100');
+});

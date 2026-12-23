@@ -1,11 +1,12 @@
 import 'server-only';
 import {db} from '@/lib/db';
-import {calculateResponse,norm,responseFields} from '../service-delivery/model';
+import {atb2120ResponseKeys,calculateResponse,norm,responseFields} from '../service-delivery/model';
 import {GoogleSheetsClient} from './google-client';
 
 import {responseSpreadsheetId,responseTab} from './delivery-response-source';
 
-const headerKey=(value:unknown)=>norm(value).replace(/\s+/g,' ');
+const headerKey=(value:unknown)=>norm(value).replace(/\s+/g,' ')
+ .replace(/^(atb2120-t-1-sa for fiber & drum storing \()1000522\)/,(_match,prefix)=>prefix+'10000522)');
 const headerAliases:Record<string,string>={email:'email address','order no':'order number','order no.':'order number','order #':'order number','submission timestamp':'timestamp'};
 
 function localResponseDate(value:unknown,dayFirst:boolean){
@@ -39,7 +40,9 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string,locale=
   positions.set(key,indexes);
  });
  const fieldsByColumn=responseFields.flatMap(({key,label})=>{
-  const index=positions.get(headerKey(label))?.shift();
+  const header=headerKey(label);
+  const index=positions.get(header)?.shift()??(atb2120ResponseKeys.some(field=>field===key)
+   ?positions.get(header.replace(/ [2-4]$/,''))?.shift():undefined);
   return index===undefined?[]:[[key,index] as const];
  });
  const columns=new Map(fieldsByColumn);
@@ -84,22 +87,31 @@ const matchOrders=`WITH incoming AS (
  WHERE matches=1 OR (delivered AND (delivered_matches=1 OR (same_work_date AND same_date_delivered_matches=1)))
 )`;
 
-const updateResponse=`delivery_fields=excluded.delivery_fields,response_order_type=excluded.response_order_type,
- response_connection_type=excluded.response_connection_type,submitted_at=excluded.submitted_at,
- edit_deadline=excluded.edit_deadline,updated_at=now(),version=assurance_submissions.version+1`;
-
 const canReplaceResponse=`(
  assurance_submissions.submitted_at IS NULL OR assurance_submissions.submitted_at < excluded.submitted_at
  OR coalesce(assurance_submissions.delivery_fields->>'E',assurance_submissions.response_order_type,'') !~ '[^[:space:]]'
  OR coalesce(assurance_submissions.delivery_fields->>'G',assurance_submissions.response_connection_type,'') !~ '[^[:space:]]'
 )`;
 
+// Existing sheet imports need the newly mapped quantities even when their timestamps match.
+const atb2120Fields=`(SELECT COALESCE(jsonb_object_agg(key,value),'{}'::jsonb)
+ FROM jsonb_each(excluded.delivery_fields) WHERE key IN (${atb2120ResponseKeys.map(key=>`'${key}'`).join(',')}))`;
+const mergedAtb2120=`(assurance_submissions.delivery_fields || ${atb2120Fields})`;
+const canUpdateResponse=`(${canReplaceResponse} OR (assurance_submissions.submitted_at=excluded.submitted_at
+ AND ${mergedAtb2120} IS DISTINCT FROM assurance_submissions.delivery_fields))`;
+const updateResponse=`delivery_fields=CASE WHEN ${canReplaceResponse} THEN excluded.delivery_fields ELSE ${mergedAtb2120} END,
+ response_order_type=CASE WHEN ${canReplaceResponse} THEN excluded.response_order_type ELSE assurance_submissions.response_order_type END,
+ response_connection_type=CASE WHEN ${canReplaceResponse} THEN excluded.response_connection_type ELSE assurance_submissions.response_connection_type END,
+ submitted_at=excluded.submitted_at,
+ edit_deadline=CASE WHEN ${canReplaceResponse} THEN excluded.edit_deadline ELSE assurance_submissions.edit_deadline END,
+ updated_at=now(),version=assurance_submissions.version+1`;
+
 const importWithMigration=`${matchOrders}
  INSERT INTO assurance_submissions(ticket_id,delivery_sheet_import,delivery_fields,response_order_type,response_connection_type,submitted_at,edit_deadline,status)
  SELECT ticket_id,true,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
  FROM candidates
  ON CONFLICT(ticket_id) WHERE delivery_sheet_import DO UPDATE SET ${updateResponse}
- WHERE ${canReplaceResponse}
+ WHERE ${canUpdateResponse}
  RETURNING id`;
 
 // Older databases require an owner. Use the matched order's assignment and preserve native forms.
@@ -108,7 +120,7 @@ const importBeforeMigration=`${matchOrders}
  SELECT ticket_id,technician_id,fields,fields->>'E',fields->>'G',"timestamp","timestamp",'locked'
  FROM candidates WHERE technician_id IS NOT NULL
  ON CONFLICT(ticket_id,technician_id) DO UPDATE SET ${updateResponse}
- WHERE assurance_submissions.status='locked' AND ${canReplaceResponse}
+ WHERE assurance_submissions.status='locked' AND ${canUpdateResponse}
  RETURNING id`;
 
 export async function syncDeliveryResponses(){

@@ -117,7 +117,7 @@ export class MaterialInventory {
    const previous:Record<string,number>={},updated:Record<string,number>={};
    for(const [key,quantity] of changes){
     const part=usage.parts.find(part=>String(part.column)===key&&part.editable);
-    if(!part)throw new BadRequestException('This quantity is calculated from the order’s device serial numbers or is outside the selected material');
+    if(!part)throw new BadRequestException('This quantity is read-only or is outside the selected material');
     if(typeof quantity!=='number'||!Number.isFinite(quantity)||quantity<0||quantity>=1e12||Math.abs(quantity*10000-Math.round(quantity*10000))>0.01||isPieceUnit(material.unit)&&!Number.isInteger(quantity)){
      throw new BadRequestException('Enter a nonnegative quantity in the material’s unit with up to four decimal places');
     }

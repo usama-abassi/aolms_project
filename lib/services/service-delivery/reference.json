@@ -351,8 +351,8 @@
       "options": []
     },
     {
-      "key": "K",
-      "label": "ATB 2121 SC/APC (1000524)",
+      "key": "atb2120_hc",
+      "label": "ATB2120-T-1-SA for fiber & drum storing (10000522)",
       "type": "number",
       "options": []
     },
@@ -423,8 +423,8 @@
       "options": []
     },
     {
-      "key": "W",
-      "label": "ATB 2121 SC/APC (1000524) 2",
+      "key": "atb2120_hp",
+      "label": "ATB2120-T-1-SA for fiber & drum storing (10000522) 2",
       "type": "number",
       "options": []
     },
@@ -507,8 +507,8 @@
       "options": []
     },
     {
-      "key": "AK",
-      "label": "ATB 2121 SC/APC (1000524) 3",
+      "key": "atb2120_oh",
+      "label": "ATB2120-T-1-SA for fiber & drum storing (10000522) 3",
       "type": "number",
       "options": []
     },
@@ -579,8 +579,8 @@
       "options": []
     },
     {
-      "key": "AW",
-      "label": "ATB 2121 SC/APC (1000524) 4",
+      "key": "atb2120_rp",
+      "label": "ATB2120-T-1-SA for fiber & drum storing (10000522) 4",
       "type": "number",
       "options": []
     },

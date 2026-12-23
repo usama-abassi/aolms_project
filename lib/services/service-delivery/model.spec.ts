@@ -82,7 +82,7 @@ describe('ONT lookup and reproducible output',()=>{
  it('handles a missing serial explicitly',()=>{const a=auditOrder({...t,spreadsheet_fields:{delivery:{...t.spreadsheet_fields.delivery,nce_sn:''}}},[s],[ont]);expect(a.ontStatus).toBe('Missing Nce SN');});
  it('does not increment materials or modify source records on repeated generation',()=>{const before=JSON.stringify([t,s,ont]);expect(deliveryRow(auditOrder(t,[s],[ont]))).toEqual(deliveryRow(auditOrder(t,[s],[ont])));expect(JSON.stringify([t,s,ont])).toBe(before);});
  it('sums invisible fiber by this response, not erroneous workbook row offsets',()=>{expect(deliveryRow(auditOrder(ticket,[submission],[]))[66]).toBe(14);});
- it('keeps BP separate and ignores technician quantities for BW',()=>{const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BJ:'2',BK:'1',K:'3',W:'4'}}],[]);expect(a.ready).toBe(true);expect(deliveryRow(a)[67]).toBe(3);expect(deliveryRow(a)[74]).toBe(0);expect(deliveryRow({...a,materialQuantities:{74:0}})[74]).toBe(0);});
+ it('keeps ATB2121 splitter quantities separate from ATB2120',()=>{const a=auditOrder({...ticket,work_date:'2026-12-14'},[{...submission,delivery_fields:{...submission.delivery_fields,BJ:'2',BK:'1',K:'3',W:'4'}}],[]);expect(a.ready).toBe(true);expect(deliveryRow(a)[67]).toBe(3);expect(deliveryRow(a)[74]).toBe(0);});
  it('ignores technician-only AP serials in the export',()=>{
   const a=auditOrder(ticket,[{...submission,delivery_fields:{...submission.delivery_fields,BC:'SERIAL123',BD:'008765',BH:'-',BI:'0'}}],[]);
   expect(a.ready).toBe(true);
@@ -171,7 +171,7 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
 });
 
 it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{
- const order={...auditOrder(ticket,[submission],[]),materialQuantities:{74:3}};
+ const order=auditOrder(ticket,[submission],[]);
  const other=auditOrder({...ticket,work_date:'2027-02-01'},[submission],[]);
  const pending=auditOrder(ticket,[],[]);
  const stock={month:'2026-11',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:20,received:2,used:14,faulty:1,remaining:7},
@@ -184,9 +184,7 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(dashboardXml).not.toMatch(/(?:\/>|<\/c>)\s*<\/c>/);
  expect(book.SheetNames).toEqual(['Material sheet','Dashboard 2026','Delivery','Validation','Assurance']);
  const material=book.Sheets['Material sheet'];
- expect(material.BW5.v).toBe(3);
  expect(book.Sheets['Dashboard 2026'].BB6.f).toBe("SUM('Material sheet'!BW5:BW5)");
- expect(book.Sheets['Dashboard 2026'].BB6.v).toBe(3);
  expect(book.Sheets['Dashboard 2026'].BB3.v).toBe('BW');
  expect(material.AE4.v).toBe('ONT Reservation Number');
  expect(material.BX4.v).toBe('Notes');
@@ -201,6 +199,24 @@ it('exports the five customer tabs with monthly inventory and only that month’
  expect(book.Sheets['Dashboard 2026'].B6.f).toContain("'Material sheet'!F:F");
  expect(XLSX.read(deliveryFile([other],{month:'2027-02',rows:[]})).SheetNames[1]).toBe('Dashboard 2027');
  expect(deliveryReportName('2027-02')).toBe('Delivery Material Consumption Report (White Pearls) February 2027.xlsx');
+});
+
+it('uses the latest technician ATB2120 quantities across work dates for inventory and export',()=>{
+ const old={...submission,submitted_at:'2026-12-14T13:00:00Z',delivery_fields:{...submission.delivery_fields,atb2120_hc:'9'}};
+ const latest={...old,technician_id:'another-tech',submitted_at:'2026-12-15T10:00:00Z',
+  delivery_fields:{...old.delivery_fields,atb2120_hc:'1',atb2120_rp:'2'}};
+ const audit=(work_date:string,responses=[old,latest])=>auditOrder({...ticket,work_date,
+  spreadsheet_fields:{...ticket.spreadsheet_fields,delivery_material_quantities:{74:100}}},responses,[]);
+ const orders=[audit('2026-12-13'),audit('2026-12-14')];
+ expect(orders.map(order=>deliveryRow(order)[74])).toEqual([3,3]);
+ const invalid={...latest,delivery_fields:{...latest.delivery_fields,atb2120_rp:'p'}};
+ expect(deliveryRow(audit('2026-12-14',[old,invalid]))[74]).toBe(0);
+ const stock={id:'atb',item_code:'10000522',name:'ATB2120',unit:'piece',opening:340,received:0,used:0,faulty:0,remaining:340};
+ expect(applyDeliveryUsage([stock],orders,'2026-12',new Map())[0]).toMatchObject({used:6,remaining:334});
+ const book=XLSX.read(deliveryFile(orders,{month:'2026-12',rows:[stock]}));
+ expect(book.Sheets['Material sheet'].BW5.v).toBe(3);
+ expect(book.Sheets['Material sheet'].BW6.v).toBe(3);
+ expect(book.Sheets['Dashboard 2026'].BB6.v).toBe(6);
 });
 
 it('looks up each distinct FTTR extender and exports its own PO and fixed charges',async()=>{
