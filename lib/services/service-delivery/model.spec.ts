@@ -10,6 +10,24 @@ describe('reference structure',()=>{
  it('preserves all response fields and the row-four delivery headings',()=>{expect(responseFields).toHaveLength(74);expect(responseFields[4].label.trim()).toBe('FTTR Order Type');expect(deliveryTemplate.headers[3]).toHaveLength(75);expect(deliveryTemplate.headers[3][30]).toMatch(/^ONT Reservation Number/);});
 });
 describe('submission audit and corrections',()=>{
+ it('uses complete FTTR groups on a timestamp tie without replacing the assigned response',()=>{
+  const legacy={...submission,delivery_fields:{E:'External',G:'Home Connect',S:'1',Q:'',BJ:''}};
+  const sheet={...submission,id:'sheet',technician_id:null,status:'locked',delivery_sheet_import:true,
+   delivery_fields:{S:'',AA:'',AR:'',BA:'60',Q:'',AB:'',AN:'',AY:'6',BJ:'',BK:'',BL:'',BM:'1'}};
+  for(const responses of [[legacy,sheet],[sheet,legacy]]){
+   const audit=auditOrder(ticket,responses,[]);
+   expect(audit.submission).toBe(legacy);
+   expect(audit.ready).toBe(true);
+   expect(deliveryRow(audit).slice(66,69)).toEqual([60,1,6]);
+   expect(deliveryRow({...audit,materialQuantities:{66:0,67:2}}).slice(66,69)).toEqual([0,2,6]);
+  }
+ });
+ it('respects newer zeros and ignores drafts and invalid quantities without mixing responses',()=>{
+  const newer={...submission,submitted_at:'2026-10-02T10:00:00Z',delivery_fields:{BA:'0',AY:'6'}};
+  const invalid={...newer,submitted_at:'2026-10-03T10:00:00Z',delivery_fields:{BA:'bad',AY:'-1'}};
+  const draft={...invalid,status:'draft',delivery_fields:{BA:'45',AY:'4'}};
+  expect(deliveryRow(auditOrder(ticket,[submission,draft,invalid,newer],[])).slice(66,69)).toEqual([0,0,6]);
+ });
  it('counts drafts as pending, even if response fields are present',()=>{const a=auditOrder(ticket,[{...submission,status:'draft',submitted_at:null}],[]);expect(a.submitted).toBe(false);expect(a.orderType).toBe('Pending Submission');expect(a.ready).toBe(false);});
  it('only normalizes whitespace and case, never business aliases',()=>{expect(compare(' NEW ','new',true)).toBe('Correct');expect(compare('New','New (Provide) with FTTR',true)).toBe('Issue');expect(compare('','',true)).toBe('Issue');});
  it('reports simultaneous discrepancies',()=>{const a=auditOrder(ticket,[{...submission,delivery_fields:{E:'Internal',G:'Home Pass'}}],[]);expect(a.issues).toEqual(expect.arrayContaining(['Order Type Issue','Close Type Issue']));});
@@ -168,6 +186,18 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
  expect(row[index]).toBe(1);
  expect(row[index===69?70:69]).toBe('');
  expect(row[59]).toBe('ABC');
+});
+
+it('counts F30 masters and both ATB materials even before December 14',()=>{
+ const t={...ticket,work_date:'2026-12-02',spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New'}}};
+ const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BJ:'2',atb2120_hc:'9',BA:'55',S:'',AA:'',AR:''}};
+ const order=auditOrder(t,[response],[{serial_number:'ABC',po_number:'PO-1',item_code:'10000527'}]);
+ const stock={month:'2026-12',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:6,received:0,used:1,faulty:0,remaining:5,cross_project_used:2}]};
+ const book=XLSX.read(deliveryFile([order],stock));
+ const sheet=book.Sheets['Material sheet'];
+ expect([sheet.BO5.v,sheet.BP5.v,sheet.BR5.v,sheet.BW5.v]).toEqual([55,2,1,9]);
+ expect(book.Sheets['Dashboard 2026'].AW6.f).toBe("(SUM('Material sheet'!BR5:BR1048576))+2");
+ expect(book.Sheets['Dashboard 2026'].AW6.v).toBe(3);
 });
 
 it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{

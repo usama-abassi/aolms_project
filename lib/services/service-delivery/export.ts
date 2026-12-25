@@ -59,8 +59,8 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
  updatePart('xl/worksheets/sheet2.xml',xml=>xml
   .replace(/(<c r="BB3"[^>]*><is><t>)not using/,'$1BW')
   .replace(/(<c r="BB6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BW5:BW${lastRow})</f><v>${values.reduce((total,row)=>total+(Number(row[74])||0),0)}</v>`)
-  // The reference has a manually entered F30 total. Derive it from this export.
-  .replace(/(<c r="AW6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BR5:BR${lastRow})</f><v>${values.reduce((total,row)=>total+(Number(row[69])||0),0)}</v>`)
+  // Include controller additions below the exported rows, excluding the four header rows.
+  .replace(/(<c r="AW6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BR5:BR1048576)</f><v>${values.reduce((total,row)=>total+(Number(row[69])||0),0)+dashboardItems('AW').reduce((total,item)=>total+(item.cross_project_used??0),0)}</v>`)
   .replace(/(<c r="([A-Z]+)6"[^>]*>)(<f>)([^<]*)(<\/f>)/g,(cell,start:string,column:string,open:string,formula:string,close:string)=>{
    const used=dashboardItems(column).reduce((total,item)=>total+(item.cross_project_used??0),0);
    return used?`${start}${open}(${formula})+${used}${close}`:cell;

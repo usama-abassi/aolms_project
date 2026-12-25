@@ -38,10 +38,32 @@ export function fttrUpgradeInstallsPrimary(fttrType:string){
  return /^(?:fttr\s*)?1\s*\+\s*\d+$/.test(norm(fttrType));
 }
 const groupedOntCodesByModel:Record<string,string>={w6:'10000471',fttrf50:'10000646'};
+const fttrGroups=[['S','AA','AR','BA'],['BJ','BK','BL','BM'],['Q','AB','AN','AY']];
+
+// A legacy import can share the sheet timestamp but lack repeated columns.
+// Select one whole group, never sum duplicate submissions or mix their slots.
+function fttrUsage(submitted:any[],preferred:any){
+ return fttrGroups.map(keys=>{
+  let bestTime=-Infinity,bestCoverage=0,total=0;
+  for(const submission of submitted){
+   const fields=submission.delivery_fields??{};
+   const time=new Date(submission.submitted_at).getTime();
+   const coverage=keys.filter(key=>Object.hasOwn(fields,key)).length;
+   if(!coverage||!Number.isFinite(time)||time<bestTime)continue;
+   if(time===bestTime&&(coverage<bestCoverage||(coverage===bestCoverage&&submission!==preferred)))continue;
+   const quantities=keys.map(key=>Number(fields[key]??0));
+   if(quantities.some(q=>!Number.isFinite(q)||q<0))continue;
+   bestTime=time;bestCoverage=coverage;
+   total=quantities.reduce((sum,q)=>sum+q,0);
+  }
+  return total;
+ });
+}
 export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const o=orderValues(t),submitted=submissions.filter(s=>s.submitted_at&&['submitted','locked'].includes(s.status));
  const s=submitted.find(s=>s.technician_id===t.technician_id)||submitted[0];
  const r=s?responseValues(s,t):{};
+ const fttrQuantities=fttrUsage(submitted,s);
  const latestAtb2120=submitted.filter(s=>atb2120ResponseKeys.some(key=>Object.hasOwn(s.delivery_fields??{},key)))
   .sort((a,b)=>+new Date(b.submitted_at)-+new Date(a.submitted_at))[0];
  const atb2120Quantities=atb2120ResponseKeys.map(key=>Number(latestAtb2120?.delivery_fields[key]??0));
@@ -108,7 +130,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
- return {id:t.id,version:t.version as number,materialQuantities:t.spreadsheet_fields?.delivery_material_quantities as Record<number,number>|undefined,atb2120Quantity,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
+ return {id:t.id,version:t.version as number,fttrQuantities,materialQuantities:t.spreadsheet_fields?.delivery_material_quantities as Record<number,number>|undefined,atb2120Quantity,order:o,controllerOrderType:resolvedOrderType,resolvedCloseType,technician:t.technician_name||'',submission:s||null,response:r,submitted:!!s,orderType,closeType,ontStatus,poNumber,ontModel:String(ont?.model??''),extenders,material,issues,mappingIssues,serialIssues,ready:!issues.length&&!mappingIssues.length,internalOrderType:orderType==='Correct'?resolvedOrderType:'',externalOrderType:orderType==='Correct'?resolvedOrderType:''};
 }
 export type AuditOrder=ReturnType<typeof auditOrder>;
 // These quantities are calculated from validated device serial numbers.
@@ -124,7 +146,6 @@ export function deliveryRow(a:AuditOrder){
  row[1]=r.C||a.technician;row[2]=a.order.ticket_number;row[3]=a.internalOrderType;row[4]=a.resolvedCloseType;row[30]=a.poNumber;
  // The controller's NCE serial supplies BH and drives the reservation lookup for AE.
  row[59]=a.order.nce_sn.trim();
- const sum=(keys:string[])=>keys.reduce((n,k)=>n+(Number(r[k])||0),0);
  // The customer groups Wi-Fi 6 and F50 ONT quantities in column AB.
  if(a.material){
   const column=a.material.code==='10000527'?69:a.material.code==='10000526'?70:['1000149','10000519'].includes(a.material.code)?28:27;
@@ -134,7 +155,7 @@ export function deliveryRow(a:AuditOrder){
  const apSerials=a.controllerOrderType==='New with FTTR'||norm(a.order.connection_type)==='upgrade'?a.extenders:fttrExtenderSerials(a.order);
  row[61]=new Set(apSerials.map(device=>device.serial)).size;
  for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
- row[66]=sum(['S','AA','AR','BA']);row[67]=sum(['BJ','BK','BL','BM']);row[68]=sum(['Q','AB','AN','AY']);
+ [row[66],row[67],row[68]]=a.fttrQuantities;
  row[atb2120ReportColumn]=a.atb2120Quantity;
  for(const [key,quantity] of Object.entries(a.materialQuantities??{})){
   const column=Number(key);
