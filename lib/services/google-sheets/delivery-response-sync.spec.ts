@@ -59,3 +59,14 @@ it.each([true,false])('maps the four technician ATB2120 quantities and ignores t
  expect(Object.values(record.fields)).not.toContain('999');
  expect(Object.values(record.fields)).not.toContain('100');
 });
+
+it.each([true,false])('maps cable, connector and splitter slots without totals (numbered: %s)',numbered=>{
+ const labels=['Invisible Optical cable (1000525)','Quick SC/APC Connector Green HC (1000186)','ATB2121-S-5U-SC/APC indoor wall mounted (10000524) Splitter'];
+ const columns=[0,1,2,3].flatMap(i=>labels.map(label=>label+(numbered&&i?' '+(i+1):'')));
+ const [result]=readDeliveryResponses([
+  ['Timestamp','Order Number','FTTR Order Type','Connection Type',...columns,'Total Invisible Optical cable (1000525)','Total ATB 2121 SC/APC (1000524)'],
+  [46327,'123','New','Home Pass',1,2,3,4,5,6,7,8,9,10,11,12,999,999],
+ ],'UTC');
+ expect(result.fields).toMatchObject({S:'1',Q:'2',BJ:'3',AA:'4',AB:'5',BK:'6',AR:'7',AN:'8',BL:'9',BA:'10',AY:'11',BM:'12'});
+ expect(Object.values(result.fields)).not.toContain('999');
+});

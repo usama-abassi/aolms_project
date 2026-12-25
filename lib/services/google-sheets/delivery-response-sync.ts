@@ -8,6 +8,12 @@ import {responseSpreadsheetId,responseTab} from './delivery-response-source';
 const headerKey=(value:unknown)=>norm(value).replace(/\s+/g,' ')
  .replace(/^(atb2120-t-1-sa for fiber & drum storing \()1000522\)/,(_match,prefix)=>prefix+'10000522)');
 const headerAliases:Record<string,string>={email:'email address','order no':'order number','order no.':'order number','order #':'order number','submission timestamp':'timestamp'};
+const repeatedMaterials=[
+ {keys:['S','AA','AR','BA'],label:'Invisible Optical cable (1000525)'},
+ {keys:['Q','AB','AN','AY'],label:'Quick SC/APC Connector Green HC (1000186)'},
+ {keys:['BJ','BK','BL','BM'],label:'ATB2121-S-5U-SC/APC indoor wall mounted (10000524) Splitter'},
+];
+const refreshedKeys=[...atb2120ResponseKeys,...repeatedMaterials.flatMap(group=>group.keys)];
 
 function localResponseDate(value:unknown,dayFirst:boolean){
  if(typeof value==='number'){
@@ -39,9 +45,22 @@ export function readDeliveryResponses(values:unknown[][],timeZone:string,locale=
   indexes.push(index);
   positions.set(key,indexes);
  });
+ // Sheets repeats the label, while Excel can append a slot number. Reserve
+ // numbered slots first so moving a numbered column cannot shift the others.
+ const materialPositions=new Map<string,number>();
+ for(const {keys,label} of repeatedMaterials){
+  const base=headerKey(label);
+  const repeated=positions.get(base)??[];
+  const numbered=keys.map((_,i)=>positions.get(base+' '+(i+1))?.shift());
+  if(!repeated.length&&!numbered.some(i=>i!==undefined))continue;
+  keys.forEach((key,i)=>{
+   const index=numbered[i]??repeated.shift();
+   if(index!==undefined)materialPositions.set(key,index);
+  });
+ }
  const fieldsByColumn=responseFields.flatMap(({key,label})=>{
   const header=headerKey(label);
-  const index=positions.get(header)?.shift()??(atb2120ResponseKeys.some(field=>field===key)
+  const index=materialPositions.get(key)??positions.get(header)?.shift()??(atb2120ResponseKeys.some(field=>field===key)
    ?positions.get(header.replace(/ [2-4]$/,''))?.shift():undefined);
   return index===undefined?[]:[[key,index] as const];
  });
@@ -94,12 +113,12 @@ const canReplaceResponse=`(
 )`;
 
 // Existing sheet imports need the newly mapped quantities even when their timestamps match.
-const atb2120Fields=`(SELECT COALESCE(jsonb_object_agg(key,value),'{}'::jsonb)
- FROM jsonb_each(excluded.delivery_fields) WHERE key IN (${atb2120ResponseKeys.map(key=>`'${key}'`).join(',')}))`;
-const mergedAtb2120=`(assurance_submissions.delivery_fields || ${atb2120Fields})`;
+const materialFields=`(SELECT COALESCE(jsonb_object_agg(key,value),'{}'::jsonb)
+ FROM jsonb_each(excluded.delivery_fields) WHERE key IN (${refreshedKeys.map(key=>`'${key}'`).join(',')}))`;
+const mergedMaterials=`(assurance_submissions.delivery_fields || ${materialFields})`;
 const canUpdateResponse=`(${canReplaceResponse} OR (assurance_submissions.submitted_at=excluded.submitted_at
- AND ${mergedAtb2120} IS DISTINCT FROM assurance_submissions.delivery_fields))`;
-const updateResponse=`delivery_fields=CASE WHEN ${canReplaceResponse} THEN excluded.delivery_fields ELSE ${mergedAtb2120} END,
+ AND ${mergedMaterials} IS DISTINCT FROM assurance_submissions.delivery_fields))`;
+const updateResponse=`delivery_fields=CASE WHEN ${canReplaceResponse} THEN excluded.delivery_fields ELSE ${mergedMaterials} END,
  response_order_type=CASE WHEN ${canReplaceResponse} THEN excluded.response_order_type ELSE assurance_submissions.response_order_type END,
  response_connection_type=CASE WHEN ${canReplaceResponse} THEN excluded.response_connection_type ELSE assurance_submissions.response_connection_type END,
  submitted_at=excluded.submitted_at,
