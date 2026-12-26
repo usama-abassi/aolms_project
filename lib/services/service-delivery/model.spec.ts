@@ -122,7 +122,7 @@ it.each([
 
 
 it.each([
- ['New with FTTR','   ','New','New'],
+ ['New with FTTR','   ','New','New with FTTR'],
  ['New with FTTR','F50','New','New with FTTR'],
  ['New','F50','New with FTTR','New with FTTR'],
  ['New','F50','New','New with FTTR'],
@@ -188,16 +188,17 @@ it.each([['10000527','BR',69],['10000526','BS',70]] as const)('exports one match
  expect(row[59]).toBe('ABC');
 });
 
-it('counts F30 masters and both ATB materials even before December 14',()=>{
+it('counts both ATB materials even before December 14 and excludes F30 usage from the material report',()=>{
  const t={...ticket,work_date:'2026-12-02',spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type:'New'}}};
  const response={...submission,delivery_fields:{...submission.delivery_fields,E:'New',BJ:'2',atb2120_hc:'9',BA:'55',S:'',AA:'',AR:''}};
  const order=auditOrder(t,[response],[{serial_number:'ABC',po_number:'PO-1',item_code:'10000527'}]);
  const stock={month:'2026-12',rows:[{item_code:'10000527',name:'F30',unit:'piece',opening:6,received:0,used:1,faulty:0,remaining:5,cross_project_used:2}]};
  const book=XLSX.read(deliveryFile([order],stock));
  const sheet=book.Sheets['Material sheet'];
- expect([sheet.BO5.v,sheet.BP5.v,sheet.BR5.v,sheet.BW5.v]).toEqual([55,2,1,9]);
- expect(book.Sheets['Dashboard 2026'].AW6.f).toBe("(SUM('Material sheet'!BR5:BR1048576))+2");
- expect(book.Sheets['Dashboard 2026'].AW6.v).toBe(3);
+ expect([sheet.BO5.v,sheet.BP5.v,sheet.BW5.v]).toEqual([55,2,9]);
+ expect(sheet.BR5?.v).toBeUndefined();
+ expect(book.Sheets['Dashboard 2026'].AW6?.f).toBeUndefined();
+ expect(book.Sheets['Dashboard 2026'].AW6?.v).toBeUndefined();
 });
 
 it('exports the five customer tabs with monthly inventory and only that month’s ready orders',()=>{
@@ -258,7 +259,8 @@ it('looks up each distinct FTTR extender and exports its own PO and fixed charge
  const audit=auditOrder(order,[response],inventory);
  expect(audit.ready).toBe(true);
  expect(deliveryRow(audit).slice(61,66)).toEqual([2,'48575443FBBB68B6','','485754434B1C32BA','']);
- const regular=auditOrder({...order,ticket_number:'00999',spreadsheet_fields:{delivery:{...order.spreadsheet_fields.delivery,fttr_type:''}}},[response],inventory);
+ const regular=auditOrder({...order,ticket_number:'00999',spreadsheet_fields:{delivery:{...order.spreadsheet_fields.delivery,fttr_type:'',nce_sn:'REGULAR12345'}}},
+  [response],[{...inventory[0],serial_number:'REGULAR12345'}]);
  const book=XLSX.read(cpeDatabaseFile([audit,regular],'2026-11'));
  expect(book.Sheets['2026 Delivery Assurance'].D3.v).toBe('00999');
  expect(book.Sheets['2026 Delivery Assurance'].D4).toBeUndefined();
@@ -310,4 +312,31 @@ it('exports an upgrade Primary only when the controller FTTR type records an ins
  const missingPo=audit('FTTR 1+1',[{...inventory[0],po_number:''},inventory[1]]);
  expect(missingPo).toMatchObject({ready:false,ontStatus:'Missing PO Number',serialIssues:['nce_sn']});
  expect(rows(missingPo)).toEqual([]);
+});
+
+it('exports the initial Primary once and adds only distinct Edge devices on a New with FTTR follow-up',async()=>{
+ const {cpeDatabaseFile}=await import('./cpe-export');
+ const primary='485754434B211CBA',edge='48575443FBBE08B6';
+ const stock=[{serial_number:primary,po_number:'PO-F30',item_code:'10000527'},{serial_number:edge,po_number:'PO-AP',item_code:'10000647'}];
+ const work=(work_date:string,order_type:string,fttr_type='',ap1_sn='',ap2_sn='')=>({...ticket,work_date,
+  spreadsheet_fields:{delivery:{...ticket.spreadsheet_fields.delivery,order_type,fttr_type,nce_sn:primary,ap1_sn,ap2_sn}},
+ });
+ const response=(E:string,G='Home Connect')=>({...submission,delivery_fields:{...submission.delivery_fields,E,G}});
+ const initial=auditOrder(work('2026-12-01','New'),[response('New')],stock);
+ const followUp=auditOrder(work('2026-12-09','New with FTTR','',edge,edge.toLowerCase()),[response('New with FTTR')],stock);
+ expect(initial).toMatchObject({ready:true,poNumber:'PO-F30'});
+ expect(followUp).toMatchObject({ready:true,poNumber:'',material:null,extenders:[{serial:edge,slot:1}]});
+ expect(deliveryRow(followUp).slice(61,65)).toEqual([1,edge,'','']);
+ const firstBook=XLSX.read(cpeDatabaseFile([initial],'2026-12'));
+ expect(firstBook.Sheets['2026 Delivery Assurance'].P3.v).toBe(primary);
+ const book=XLSX.read(cpeDatabaseFile([followUp,initial,followUp],'2026-12'));
+ expect(book.Sheets['2026 Delivery Assurance'].P3).toBeUndefined();
+ expect(XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.FTTR,{header:1,range:2})
+  .map(row=>[row[3],row[10],row[12],row[14]]))
+  .toEqual([[Date.UTC(2026,11,1)/86400000+25569,'Primary','PO-F30',primary],
+   [Date.UTC(2026,11,9)/86400000+25569,'Edge','PO-AP',edge]]);
+ const combined=auditOrder(work('2026-12-01','New','FTTR 0+1',edge),[response('New with FTTR','Reprovide')],stock);
+ expect(combined).toMatchObject({ready:true,poNumber:'PO-F30',resolvedCloseType:'Home Connect',extenders:[{serial:edge}]});
+ const shifted=auditOrder(work('2026-12-08','Internal','FTTR 0+1',edge),[response('New with FTTR')],stock);
+ expect(shifted).toMatchObject({ready:true,poNumber:'',extenders:[{serial:edge}]});
 });

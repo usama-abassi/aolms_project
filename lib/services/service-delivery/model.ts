@@ -23,10 +23,12 @@ export function responseValues(s:any,t:any):Values {
 }
 export function compare(a:unknown,b:unknown,submitted:boolean){return !submitted?'Pending Submission':norm(a)&&norm(a)===norm(b)?'Correct':'Issue';}
 export function fttrExtenderSerials(order:Values){
- const empty=['','-','0','1','n/a','na','none'];
+ const seen=new Set(['','-','0','1','n/a','na','none',norm(order.nce_sn)]);
  return ([1,2,3,4] as const).flatMap(slot=>{
   const serial=norm(order[`ap${slot}_sn`]);
-  return empty.includes(serial)||serial===norm(order.nce_sn)?[]:[{serial,slot}];
+  if(seen.has(serial))return [];
+  seen.add(serial);
+  return [{serial,slot}];
  });
 }
 function orderTypeFamily(value:unknown){
@@ -35,8 +37,11 @@ function orderTypeFamily(value:unknown){
  return /^(external|internal)(?=\s*-|$)/.exec(label)?.[1]??label;
 }
 export function fttrUpgradeInstallsPrimary(fttrType:string){
- return /^(?:fttr\s*)?1\s*\+\s*\d+$/.test(norm(fttrType));
+ return fttrPrimaryCount(fttrType)==='1';
 }
+const fttrPrimaryCount=(fttrType:string)=>/^(?:fttr\s*)?([01])\s*\+\s*\d+$/.exec(norm(fttrType))?.[1];
+const isFttrFollowUp=(order:Values)=>norm(order.order_type)==='new with fttr';
+export const usesFttrExtenders=(order:Values)=>isFttrFollowUp(order)||!!order.fttr_type.trim()||norm(order.connection_type)==='upgrade';
 const groupedOntCodesByModel:Record<string,string>={w6:'10000471',fttrf50:'10000646'};
 const fttrGroups=[['S','AA','AR','BA'],['BJ','BK','BL','BM'],['Q','AB','AN','AY']];
 
@@ -73,18 +78,22 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
  const family=orderTypeFamily(rawOrderType);
  const shiftOrder=family==='internal'||family==='external';
  const hasFttr=!!o.fttr_type.trim();
- const resolvedOrderType=hasFttr&&!shiftOrder?'New with FTTR':family==='new'?'New':rawOrderType;
+ const followUp=isFttrFollowUp(o);
+ const resolvedOrderType=followUp||hasFttr&&!shiftOrder?'New with FTTR':family==='new'?'New':rawOrderType;
  const technicianOrderType=orderTypeFamily(r.E);
  const orderType=s&&hasFttr&&norm(r.E)?'Correct':compare(orderTypeFamily(resolvedOrderType),technicianOrderType,!!s);
  const upgrade=norm(o.connection_type)==='upgrade';
+ const apSerials=usesFttrExtenders(o)?fttrExtenderSerials(o):[];
  const useTechnicianCloseType=upgrade&&!!norm(r.G);
  const resolvedCloseType=useTechnicianCloseType?r.G.trim():o.connection_type;
- const closeType=compare(resolvedCloseType,r.G,!!s);
+ // On a combined WBS row the close type can describe the initial visit.
+ const reportedFttrFollowUp=s&&norm(r.E)==='new with fttr'&&fttrPrimaryCount(o.fttr_type)==='0'&&apSerials.length>0&&!!norm(r.G);
+ const closeType=reportedFttrFollowUp?'Correct':compare(resolvedCloseType,r.G,!!s);
  const issues:string[]=[];
  if(!s)issues.push('Pending Submission');else {if(orderType==='Issue')issues.push('Order Type Issue');if(closeType==='Issue')issues.push('Close Type Issue');}
  if(norm(o.actioned)!=='delivered')issues.push('Actioned is not Delivered');
  if(submitted.length>1&&!submitted.some(s=>s.technician_id===t.technician_id))issues.push('Multiple submitted responses require review');
- const requiresOnt=upgrade?fttrUpgradeInstallsPrimary(o.fttr_type):!shiftOrder;
+ const requiresOnt=upgrade?fttrUpgradeInstallsPrimary(o.fttr_type):!shiftOrder&&!followUp;
  const serialIssues:AuditSerialField[]=[];
  const lookup=(serial:string)=>[...new Map(inventory.filter(i=>norm(i.serial_number)===norm(serial)).map(i=>{
   const model=norm(i.model);
@@ -92,16 +101,16 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   return [JSON.stringify([norm(i.po_number),norm(i.item_code),modelKey]),i] as const;
  })).values()];
  let ontStatus=requiresOnt?'Pending validation':'Not applicable',poNumber='',ont:any=null;
- if((requiresOnt||!shiftOrder)&&orderType==='Correct'){
+ if(requiresOnt&&orderType==='Correct'){
   const matches=lookup(o.nce_sn);
   const result=!o.nce_sn.trim()?'Missing Nce SN':!matches.length?'Serial not found':matches.length>1?'Ambiguous serial':!String(matches[0].po_number??'').trim()?'Missing PO Number':'Correct';
   if(result==='Correct'){
    ont=matches[0];poNumber=String(ont.po_number).trim();
-  }else if(requiresOnt){
+  }else{
    issues.push('ONT Lookup Issue: '+result);
    serialIssues.push('nce_sn');
   }
-  if(requiresOnt)ontStatus=result;
+  ontStatus=result;
  }
  const itemCode=String(ont?.item_code??'').trim()||groupedOntCodesByModel[norm(ont?.model)];
  const voiceH5=ont&&(['1000149','10000519'].includes(itemCode)||norm(ont.model)==='h5');
@@ -110,8 +119,7 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
   itemCode==='10000471'?{code:itemCode,description:'Wi-Fi 6 ONT',quantity:1}:
   itemCode==='10000527'||itemCode==='10000526'?{code:itemCode,description:itemCode==='10000527'?'F30 master ONT (V183a)':'F30 ONT (K153-10)',quantity:1}:null;
  const mappingIssues:string[]=[];
- const seenExtenders=new Set<string>();
- const extenders=(resolvedOrderType==='New with FTTR'||upgrade)&&s?fttrExtenderSerials(o).flatMap(({serial,slot})=>{
+ const extenders=s?apSerials.flatMap(({serial,slot})=>{
   const label=`FTTR AP-${slot} (WBS: ${serial.toUpperCase()})`;
   if(!/^[a-z0-9]{10,}$/.test(serial)){
    mappingIssues.push(`${label}: Full serial required`);
@@ -125,8 +133,6 @@ export function auditOrder(t:any,submissions:any[],inventory:any[]){
    serialIssues.push(`ap${slot}_sn`);
    return [];
   }
-  if(seenExtenders.has(serial))return [];
-  seenExtenders.add(serial);
   return [{serial:serial.toUpperCase(),poNumber:po,slot}];
  }):[];
 
@@ -152,14 +158,20 @@ export function deliveryRow(a:AuditOrder){
   row[column]=a.material.quantity;
  }
  // BJ holds the device count; BK:BN keep the original AP serial fields.
- const apSerials=a.controllerOrderType==='New with FTTR'||norm(a.order.connection_type)==='upgrade'?a.extenders:fttrExtenderSerials(a.order);
- row[61]=new Set(apSerials.map(device=>device.serial)).size;
- for(const device of apSerials)row[61+device.slot]=device.serial.toUpperCase();
+ row[61]=a.extenders.length;
+ for(const device of a.extenders)row[61+device.slot]=device.serial;
  [row[66],row[67],row[68]]=a.fttrQuantities;
  row[atb2120ReportColumn]=a.atb2120Quantity;
  for(const [key,quantity] of Object.entries(a.materialQuantities??{})){
   const column=Number(key);
   if(Number.isInteger(column)&&column>=5&&column<row.length&&!readOnlyQuantityColumns.has(column)&&typeof quantity==='number'&&Number.isFinite(quantity)&&quantity>=0)row[column]=quantity;
  }
+ return row;
+}
+
+export function deliveryMaterialReportRow(a:AuditOrder){
+ const row=deliveryRow(a);
+ row[69]=''; // BR: F30 Primary
+ row[70]=''; // BS: F30 Edge
  return row;
 }

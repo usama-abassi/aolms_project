@@ -4,7 +4,7 @@ import {Database} from '@/lib/db';
 import {BadRequestException,ConflictException,ForbiddenException,NotFoundException} from '@/lib/http';
 import {managerOnly,uuid,type Actor} from '../assurance-tickets/assurance-tickets.service';
 import {gridDate} from '../assurance-tickets/grid-values';
-import {auditOrder,auditSerialLabels,calculateResponse,controllerFields,fttrExtenderSerials,norm,orderValues,responseFields,responseValues} from './model';
+import {auditOrder,auditSerialLabels,calculateResponse,controllerFields,fttrExtenderSerials,norm,orderValues,responseFields,responseValues,usesFttrExtenders} from './model';
 import {ONT_SYNC_SOURCE_FILE} from '../google-sheets/ont-sheet-sync';
 
 export class ServiceDelivery {
@@ -141,7 +141,7 @@ export class ServiceDelivery {
    }
    const serials=[...new Set(records.flatMap(t=>{
     const order=orderValues(t);
-    const extenders=order.fttr_type.trim()||norm(order.connection_type)==='upgrade'?fttrExtenderSerials(order):[];
+    const extenders=usesFttrExtenders(order)?fttrExtenderSerials(order):[];
     return [norm(order.nce_sn),...extenders.map(device=>device.serial)].filter(Boolean);
    }))];
    const inventory=await this.db.query(`WITH synced AS(SELECT EXISTS(SELECT 1 FROM equipment_records WHERE kind='ont' AND source_file=$2) active)

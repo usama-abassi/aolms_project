@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import {deliveryRow,type AuditOrder} from './model';
+import {deliveryMaterialReportRow,type AuditOrder} from './model';
 import {dashboardMaterialIndex} from './dashboard-materials';
 import template from './report-template.json';
 
@@ -16,7 +16,7 @@ const escapeXml=(value:string)=>value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,''
  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
 export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Array {
- const values=rows.filter(row=>row.ready&&row.order.work_date.slice(0,7)===stock.month).map(deliveryRow);
+ const values=rows.filter(row=>row.ready&&row.order.work_date.slice(0,7)===stock.month).map(deliveryMaterialReportRow);
  const buffer=Uint8Array.from(atob(template.workbook),character=>character.charCodeAt(0));
  const archive=XLSX.CFB.read(buffer,{type:'array'});
  const updatePart=(path:string,update:(xml:string)=>string)=>{
@@ -59,9 +59,10 @@ export function deliveryFile(rows:AuditOrder[],stock:DeliveryStockMonth):Uint8Ar
  updatePart('xl/worksheets/sheet2.xml',xml=>xml
   .replace(/(<c r="BB3"[^>]*><is><t>)not using/,'$1BW')
   .replace(/(<c r="BB6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BW5:BW${lastRow})</f><v>${values.reduce((total,row)=>total+(Number(row[74])||0),0)}</v>`)
-  // Include controller additions below the exported rows, excluding the four header rows.
-  .replace(/(<c r="AW6"[^>]*>)<v>[^<]*<\/v>/,`$1<f>SUM('Material sheet'!BR5:BR1048576)</f><v>${values.reduce((total,row)=>total+(Number(row[69])||0),0)+dashboardItems('AW').reduce((total,item)=>total+(item.cross_project_used??0),0)}</v>`)
+  // F30 stock can appear in Inventory, but its usage is excluded from this report.
+  .replace(/(<c\b[^>]*\br="(?:AW|AX)6"[^>]*>)(?:<f>[^<]*<\/f>)?<v>[^<]*<\/v>/g,'$1')
   .replace(/(<c r="([A-Z]+)6"[^>]*>)(<f>)([^<]*)(<\/f>)/g,(cell,start:string,column:string,open:string,formula:string,close:string)=>{
+   if(column==='AW'||column==='AX')return cell;
    const used=dashboardItems(column).reduce((total,item)=>total+(item.cross_project_used??0),0);
    return used?`${start}${open}(${formula})+${used}${close}`:cell;
   })

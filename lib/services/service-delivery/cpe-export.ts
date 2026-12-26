@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import {fttrUpgradeInstallsPrimary,norm,type AuditOrder} from './model';
+import {norm,usesFttrExtenders,type AuditOrder} from './model';
 import rates from './cpe-po-rates.json';
 
 const annualHeaders=['Sr','New Quantity \n/ Old Quantity','Service','Order Number','Installation Date','Cost Center','Exchange','Block','Road','House','Flat','Asset description','Quantity','PO','Asset Class','Serial Number','Contractor','Connection Type','LOs','Labor Charge','CPE Charge'];
@@ -11,16 +11,22 @@ const poRates:Record<string,Array<string|number>>=rates;
 export function cpeDatabaseFile(orders:AuditOrder[],month:string):Uint8Array{
  const mainRows=[];
  const fttrRows=[];
- for(const audit of orders){
+ const ready=orders.filter(audit=>audit.ready&&audit.order.work_date.slice(0,7)===month)
+  .sort((a,b)=>a.order.work_date.localeCompare(b.order.work_date));
+ const fttrOrders=new Set(ready.filter(audit=>audit.extenders.length>0||audit.poNumber&&usesFttrExtenders(audit.order))
+  .map(audit=>audit.order.ticket_number));
+ const primarySerials=new Set(ready.filter(audit=>audit.poNumber).map(audit=>norm(audit.order.nce_sn)));
+ const exportedSerials=new Set<string>();
+ for(const audit of ready){
   const {order}=audit;
-  if(!audit.ready||order.work_date.slice(0,7)!==month)continue;
   const date=Date.parse(order.work_date.slice(0,10))/86400000+25569;
   const location=[order.ticket_number,date,'',order.exchange,order.block,order.road,order.building,order.flat];
   const upgradeCloseType=norm(order.connection_type)==='upgrade';
   const connection=upgradeCloseType||norm(order.order_type)==='upgrade'?'Upgrade':'New';
-  const installsPrimary=upgradeCloseType&&fttrUpgradeInstallsPrimary(order.fttr_type);
-  if((!upgradeCloseType||installsPrimary)&&order.nce_sn.trim()&&audit.poNumber){
-   if(installsPrimary||audit.controllerOrderType==='New with FTTR'){
+  const primarySerial=norm(order.nce_sn);
+  if(primarySerial&&audit.poNumber&&!exportedSerials.has(primarySerial)){
+   exportedSerials.add(primarySerial);
+   if(fttrOrders.has(order.ticket_number)){
     fttrRows.push(['New','Delivery',...location,'Primary',1,audit.poNumber,'',order.nce_sn.trim(),'Whitepearls',connection,order.lo_name,15,62.742]);
    }else{
     const [description,charge]=poRates[audit.poNumber]??[audit.material?.description||audit.ontModel,''];
@@ -28,6 +34,9 @@ export function cpeDatabaseFile(orders:AuditOrder[],month:string):Uint8Array{
    }
   }
   for(const extender of audit.extenders){
+   const serial=norm(extender.serial);
+   if(primarySerials.has(serial)||exportedSerials.has(serial))continue;
+   exportedSerials.add(serial);
    fttrRows.push(['New','Delivery',...location,'Edge',1,extender.poNumber,'',extender.serial,'Whitepearls',connection,order.lo_name,5,29.75]);
   }
  }
